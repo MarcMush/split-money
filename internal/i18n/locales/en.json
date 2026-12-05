@@ -100,6 +100,8 @@
   "families.separate_members": "Each member pays separately",
   "families.together": "Family pays together",
   "families.member_count": "Number of members",
+  "families.member_singular": "member",
+  "families.member_plural": "members",
   "bills.recent": "Recent bills",
   "bills.add": "Add bill",
   "bills.empty": "No bills yet.",

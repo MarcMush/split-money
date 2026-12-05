@@ -100,6 +100,8 @@
   "families.separate_members": "Chaque membre paie séparément",
   "families.together": "La famille paie ensemble",
   "families.member_count": "Nombre de membres",
+  "families.member_singular": "membre",
+  "families.member_plural": "membres",
   "bills.recent": "Dépenses récentes",
   "bills.add": "Ajouter une dépense",
   "bills.empty": "Aucune dépense pour le moment.",

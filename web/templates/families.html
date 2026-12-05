@@ -8,19 +8,18 @@
   <a class="button" href="/{{.Language}}/t/{{.Trip.Token}}/families/new">{{t .Language "families.add"}}</a>
 </div>
 
-{{if .Families}}
+{{if .FamilyCards}}
 <section class="card">
   <ul class="family-cards">
-  {{range .Families}}
+  {{range .FamilyCards}}
     <li>
       <div>
-        <strong>{{.Name}}</strong>
+        <strong>{{.Family.Name}}</strong>
         <small>
-          {{familyMode $.Language .PaymentMode}}
-          {{if eq .PaymentMode "together"}} - {{.MemberCount}} {{t $.Language "families.member_count"}}{{end}}
+          {{.MemberCount}} {{if eq .MemberCount 1}}{{t $.Language "families.member_singular"}}{{else}}{{t $.Language "families.member_plural"}}{{end}}{{if .MemberNames}} ({{.MemberNames}}){{end}}
         </small>
       </div>
-      <a class="button" href="/{{$.Language}}/t/{{$.Trip.Token}}/families/{{.ID}}/edit">{{t $.Language "common.edit"}}</a>
+      <a class="button" href="/{{$.Language}}/t/{{$.Trip.Token}}/families/{{.Family.ID}}/edit">{{t $.Language "common.edit"}}</a>
     </li>
   {{end}}
   </ul>

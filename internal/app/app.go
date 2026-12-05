@@ -29,6 +29,7 @@ type pageData struct {
 	Language       string
 	Trip           store.Trip
 	Families       []store.Family
+	FamilyCards    []familyCard
 	Family         store.Family
 	People         []store.Person
 	Events         []store.Event
@@ -54,6 +55,12 @@ type balanceView struct {
 	Net    int64
 }
 
+type familyCard struct {
+	Family      store.Family
+	MemberCount int
+	MemberNames string
+}
+
 type settlementView struct {
 	From  store.Person
 	To    store.Person
@@ -69,15 +76,7 @@ func New(store *store.Store) (*App, error) {
 	funcMap := template.FuncMap{
 		"t": i18n.T,
 		"money": func(language, currency string, cents int64) string {
-			sign := ""
-			if cents < 0 {
-				sign = "-"
-				cents = -cents
-			}
-			if i18n.Normalize(language) == "fr" {
-				return fmt.Sprintf("%s%d,%02d %s", sign, cents/100, cents%100, strings.TrimSpace(currency))
-			}
-			return fmt.Sprintf("%s%s%d.%02d", sign, currencyPrefix(currency), cents/100, cents%100)
+			return formatCurrency(language, currency, cents)
 		},
 		"weight": formatWeight,
 		"unixDate": func(language string, value int64) string {
@@ -109,23 +108,52 @@ func New(store *store.Store) (*App, error) {
 	return &App{store: store, templates: templates}, nil
 }
 
-func currencyPrefix(currency string) string {
-	switch strings.ToUpper(currency) {
-	case "EUR":
-		return "EUR "
-	case "USD":
-		return "USD "
-	case "GBP":
-		return "GBP "
-	case "CAD":
-		return "CAD "
-	case "CHF":
-		return "CHF "
-	default:
-		if currency == "" {
-			return ""
+func formatCurrency(language, currency string, cents int64) string {
+	sign := ""
+	if cents < 0 {
+		sign = "-"
+		cents = -cents
+	}
+
+	code := strings.ToUpper(strings.TrimSpace(currency))
+	symbol, useCode := currencySymbol(code)
+	whole := cents / 100
+	fraction := cents % 100
+
+	if i18n.Normalize(language) == "fr" {
+		if useCode {
+			return fmt.Sprintf("%s%d,%02d %s", sign, whole, fraction, code)
 		}
-		return currency + " "
+		return fmt.Sprintf("%s%d,%02d %s", sign, whole, fraction, symbol)
+	}
+
+	if useCode {
+		return fmt.Sprintf("%s%s %d.%02d", sign, code, whole, fraction)
+	}
+	return fmt.Sprintf("%s%s%d.%02d", sign, symbol, whole, fraction)
+}
+
+func currencySymbol(code string) (symbol string, useCode bool) {
+	switch code {
+	case "EUR":
+		return "€", false
+	case "USD":
+		return "$", false
+	case "GBP":
+		return "£", false
+	case "CAD":
+		return "CA$", false
+	case "AUD":
+		return "A$", false
+	case "JPY":
+		return "¥", false
+	case "CHF":
+		return "CHF", true
+	default:
+		if code == "" {
+			return "", true
+		}
+		return code, true
 	}
 }
 
@@ -382,9 +410,31 @@ func (a *App) familiesPage(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
+	people, err := a.store.ListNamedPeople(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	namesByFamily := make(map[int64][]string)
+	for _, person := range people {
+		namesByFamily[person.FamilyID] = append(namesByFamily[person.FamilyID], person.Name)
+	}
+	cards := make([]familyCard, 0, len(families))
+	for _, family := range families {
+		names := namesByFamily[family.ID]
+		memberCount := len(names)
+		if family.PaymentMode == "together" {
+			memberCount = int(family.MemberCount)
+		}
+		cards = append(cards, familyCard{
+			Family:      family,
+			MemberCount: memberCount,
+			MemberNames: strings.Join(names, ", "),
+		})
+	}
 	a.render(w, r, "families.html", pageData{
-		Trip:     trip,
-		Families: families,
+		Trip:        trip,
+		FamilyCards: cards,
 	})
 }
 
