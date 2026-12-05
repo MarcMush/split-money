@@ -1,0 +1,52 @@
+{{define "events.html"}}
+{{template "layout" .}}
+{{end}}
+
+{{define "events_content"}}
+<div class="page-heading">
+  <h1>{{t .Language "events.title"}}</h1>
+</div>
+
+<section class="card">
+  <h2>{{t .Language "events.add"}}</h2>
+  <form method="post" action="/t/{{.Trip.Token}}/events" class="form-grid">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>{{t .Language "events.name"}}<input name="name" required placeholder="{{t .Language "events.placeholder"}}"></label>
+    <label>{{t .Language "events.date"}}<input name="event_date" type="date" value="{{.Trip.StartDate}}" required></label>
+    <label>{{t .Language "events.type"}}
+      <select name="event_type">
+        <option value="meal">{{t .Language "event.meal"}}</option>
+        <option value="activity">{{t .Language "event.activity"}}</option>
+        <option value="day">{{t .Language "event.day"}}</option>
+      </select>
+    </label>
+    <button type="submit">{{t .Language "events.add"}}</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>{{t .Language "events.list"}}</h2>
+  {{if .Events}}
+  <table>
+    <thead><tr><th>{{t .Language "events.date"}}</th><th>{{t .Language "events.type"}}</th><th>{{t .Language "events.name"}}</th><th></th></tr></thead>
+    <tbody>
+    {{range .Events}}
+      <tr>
+        <td>{{.Date}}</td>
+        <td>{{eventType $.Language .Type}}</td>
+        <td><a href="/t/{{$.Trip.Token}}/events/{{.ID}}">{{.Name}}</a></td>
+        <td>
+          <form method="post" action="/t/{{$.Trip.Token}}/events/{{.ID}}/delete" onsubmit="return confirm('{{t $.Language "confirm.delete_event"}}')">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <button class="link danger" type="submit">{{t $.Language "common.delete"}}</button>
+          </form>
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p>{{t .Language "events.empty"}}</p>
+  {{end}}
+</section>
+{{end}}

@@ -1,0 +1,32 @@
+{{define "recovery.html"}}
+{{template "layout" .}}
+{{end}}
+
+{{define "recovery_content"}}
+<div class="page-heading">
+  <h1>{{t .Language "recovery.title"}}</h1>
+</div>
+<section class="card">
+  {{if .Deleted}}
+  <table>
+    <thead><tr><th>{{t .Language "recovery.type"}}</th><th>{{t .Language "recovery.name"}}</th><th></th></tr></thead>
+    <tbody>
+    {{range .Deleted}}
+      <tr>
+        <td>{{auditEntity $.Language .EntityType}}</td>
+        <td>{{.Name}}</td>
+        <td>
+          <form method="post" action="/t/{{$.Trip.Token}}/restore/{{.EntityType}}/{{.EntityID}}">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <button type="submit">{{t $.Language "common.restore"}}</button>
+          </form>
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p>{{t .Language "recovery.empty"}}</p>
+  {{end}}
+</section>
+{{end}}

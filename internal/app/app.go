@@ -1,0 +1,942 @@
+package app
+
+import (
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/MarcMush/split-money/internal/i18n"
+	"github.com/MarcMush/split-money/internal/split"
+	"github.com/MarcMush/split-money/internal/store"
+	"github.com/MarcMush/split-money/web"
+)
+
+type App struct {
+	store     *store.Store
+	templates *template.Template
+}
+
+type pageData struct {
+	CSRF           string
+	Page           string
+	Language       string
+	Trip           store.Trip
+	Families       []store.Family
+	People         []store.Person
+	Events         []store.Event
+	Bills          []store.Bill
+	AuditRecords   []store.AuditRecord
+	Deleted        []store.DeletedEntity
+	Event          store.Event
+	Participations map[int64]int64
+	PersonWeights  map[int64]int64
+	FamilyWeights  map[int64]int64
+	PayerNames     map[int64]string
+	Balances       []balanceView
+	Settlements    []settlementView
+	Error          string
+	Success        string
+}
+
+type balanceView struct {
+	Person store.Person
+	Paid   int64
+	Owed   int64
+	Net    int64
+}
+
+type settlementView struct {
+	From  store.Person
+	To    store.Person
+	Cents int64
+}
+
+type familyRow struct {
+	Family store.Family
+	People []store.Person
+}
+
+func New(store *store.Store) (*App, error) {
+	funcMap := template.FuncMap{
+		"t": i18n.T,
+		"money": func(language, currency string, cents int64) string {
+			sign := ""
+			if cents < 0 {
+				sign = "-"
+				cents = -cents
+			}
+			if i18n.Normalize(language) == "fr" {
+				return fmt.Sprintf("%s%d,%02d %s", sign, cents/100, cents%100, strings.TrimSpace(currency))
+			}
+			return fmt.Sprintf("%s%s%d.%02d", sign, currencyPrefix(currency), cents/100, cents%100)
+		},
+		"weight": formatWeight,
+		"unixDate": func(language string, value int64) string {
+			if value == 0 {
+				return ""
+			}
+			if i18n.Normalize(language) == "fr" {
+				return time.Unix(value, 0).Format("02/01/2006 15:04")
+			}
+			return time.Unix(value, 0).Format("2006-01-02 15:04")
+		},
+		"eventType": func(language, value string) string {
+			return i18n.T(language, "event."+value)
+		},
+		"familyMode": func(language, value string) string {
+			return i18n.T(language, "family."+value)
+		},
+		"auditAction": func(language, value string) string {
+			return i18n.T(language, "action."+value)
+		},
+		"auditEntity": func(language, value string) string {
+			return i18n.T(language, "entity."+value)
+		},
+	}
+	templates, err := template.New("app").Funcs(funcMap).ParseFS(web.Files, "templates/*.html")
+	if err != nil {
+		return nil, err
+	}
+	return &App{store: store, templates: templates}, nil
+}
+
+func currencyPrefix(currency string) string {
+	switch strings.ToUpper(currency) {
+	case "EUR":
+		return "EUR "
+	case "USD":
+		return "USD "
+	case "GBP":
+		return "GBP "
+	case "CAD":
+		return "CAD "
+	case "CHF":
+		return "CHF "
+	default:
+		if currency == "" {
+			return ""
+		}
+		return currency + " "
+	}
+}
+
+func (a *App) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /", a.home)
+	mux.HandleFunc("POST /trips", a.createTrip)
+
+	mux.HandleFunc("GET /t/{token}", a.dashboard)
+	mux.HandleFunc("POST /t/{token}/settings", a.updateTrip)
+	mux.HandleFunc("GET /t/{token}/families", a.familiesPage)
+	mux.HandleFunc("POST /t/{token}/families", a.createFamily)
+	mux.HandleFunc("POST /t/{token}/families/{id}/update", a.updateFamily)
+	mux.HandleFunc("POST /t/{token}/families/{id}/delete", a.deleteFamily)
+	mux.HandleFunc("POST /t/{token}/people", a.createPerson)
+	mux.HandleFunc("POST /t/{token}/people/{id}/delete", a.deletePerson)
+	mux.HandleFunc("GET /t/{token}/events", a.eventsPage)
+	mux.HandleFunc("POST /t/{token}/events", a.createEvent)
+	mux.HandleFunc("GET /t/{token}/events/{id}", a.eventPage)
+	mux.HandleFunc("POST /t/{token}/events/{id}/participation", a.updateParticipation)
+	mux.HandleFunc("POST /t/{token}/events/{id}/delete", a.deleteEvent)
+	mux.HandleFunc("GET /t/{token}/bills", a.billsPage)
+	mux.HandleFunc("POST /t/{token}/bills", a.createBill)
+	mux.HandleFunc("POST /t/{token}/bills/{id}/delete", a.deleteBill)
+	mux.HandleFunc("GET /t/{token}/audit", a.auditPage)
+	mux.HandleFunc("GET /t/{token}/recovery", a.recoveryPage)
+	mux.HandleFunc("POST /t/{token}/restore/{type}/{id}", a.restoreEntity)
+
+	staticFiles, _ := fs.Sub(web.Files, "static")
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFiles))))
+
+	return a.middleware(mux)
+}
+
+func (a *App) middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("X-Frame-Options", "DENY")
+
+		language := i18n.FromRequest(r)
+		if r.URL.Query().Get("lang") != "" {
+			i18n.SetCookie(w, language)
+		}
+
+		csrf, err := r.Cookie("splitmoney_csrf")
+		if err != nil || csrf.Value == "" {
+			csrf = &http.Cookie{}
+			csrf.Value = randomToken()
+			csrf.Name = "splitmoney_csrf"
+			csrf.Path = "/"
+			csrf.HttpOnly = true
+			csrf.SameSite = http.SameSiteStrictMode
+			http.SetCookie(w, csrf)
+			r.AddCookie(csrf)
+		}
+
+		if r.Method == http.MethodPost {
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, i18n.T(language, "error.invalid_form"), http.StatusBadRequest)
+				return
+			}
+			submitted := r.FormValue("csrf")
+			if submitted == "" || subtleConstantEqual(submitted, csrf.Value) == false {
+				http.Error(w, i18n.T(language, "error.invalid_csrf"), http.StatusForbidden)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func subtleConstantEqual(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	var difference byte
+	for i := range a {
+		difference |= a[i] ^ b[i]
+	}
+	return difference == 0
+}
+
+func randomToken() string {
+	bytes := make([]byte, 32)
+	if _, err := rand.Read(bytes); err != nil {
+		return base64.RawURLEncoding.EncodeToString([]byte(time.Now().String()))
+	}
+	return base64.RawURLEncoding.EncodeToString(bytes)
+}
+
+func (a *App) csrfFor(r *http.Request) string {
+	cookie, err := r.Cookie("splitmoney_csrf")
+	if err != nil {
+		return ""
+	}
+	return cookie.Value
+}
+
+func (a *App) render(w http.ResponseWriter, r *http.Request, name string, data pageData) {
+	data.CSRF = a.csrfFor(r)
+	data.Page = strings.TrimSuffix(name, ".html") + "_content"
+	data.Language = i18n.FromRequest(r)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := a.templates.ExecuteTemplate(w, name, data); err != nil {
+		http.Error(w, i18n.T(data.Language, "error.template"), http.StatusInternalServerError)
+	}
+}
+
+func (a *App) home(w http.ResponseWriter, r *http.Request) {
+	a.render(w, r, "home.html", pageData{})
+}
+
+func (a *App) createTrip(w http.ResponseWriter, r *http.Request) {
+	trip, err := a.store.CreateTrip(
+		r.FormValue("name"),
+		r.FormValue("start_date"),
+		r.FormValue("end_date"),
+		r.FormValue("currency"),
+	)
+	if err != nil {
+		a.render(w, r, "home.html", pageData{
+			Error: i18n.T(i18n.FromRequest(r), err.Error()),
+		})
+		return
+	}
+	http.Redirect(w, r, "/t/"+trip.Token, http.StatusSeeOther)
+}
+
+func (a *App) tripFromRequest(w http.ResponseWriter, r *http.Request) (store.Trip, bool) {
+	trip, err := a.store.GetTripByToken(r.PathValue("token"))
+	if err != nil {
+		a.notFound(w, r)
+		return store.Trip{}, false
+	}
+	return trip, true
+}
+
+func (a *App) dashboard(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	families, err := a.store.ListFamilies(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	people, err := a.store.ListPeople(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	events, err := a.store.ListEvents(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	bills, err := a.store.ListBills(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	balances, settlements, err := a.calculateBalances(trip)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	a.render(w, r, "dashboard.html", pageData{
+		Trip:        trip,
+		Families:    families,
+		People:      people,
+		Events:      events,
+		Bills:       bills,
+		Balances:    balances,
+		Settlements: settlements,
+	})
+}
+
+func (a *App) updateTrip(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	if err := a.store.UpdateTrip(
+		trip.ID,
+		r.FormValue("name"),
+		r.FormValue("start_date"),
+		r.FormValue("end_date"),
+		r.FormValue("currency"),
+	); err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/t/"+trip.Token, http.StatusSeeOther)
+}
+
+func (a *App) familiesPage(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	families, err := a.store.ListFamilies(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	people, err := a.store.ListPeople(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	a.render(w, r, "families.html", pageData{
+		Trip:     trip,
+		Families: families,
+		People:   people,
+	})
+}
+
+func (a *App) createFamily(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	_, err := a.store.CreateFamily(
+		trip.ID,
+		r.FormValue("name"),
+		r.FormValue("payment_mode"),
+		r.FormValue("default_payer_name"),
+	)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/t/"+trip.Token+"/families", http.StatusSeeOther)
+}
+
+func (a *App) updateFamily(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	familyID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.notFound(w, r)
+		return
+	}
+	defaultPayerID, _ := strconv.ParseInt(r.FormValue("default_payer_id"), 10, 64)
+	if err := a.store.UpdateFamily(
+		trip.ID,
+		familyID,
+		r.FormValue("name"),
+		r.FormValue("payment_mode"),
+		defaultPayerID,
+	); err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/t/"+trip.Token+"/families", http.StatusSeeOther)
+}
+
+func (a *App) deleteFamily(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	familyID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.notFound(w, r)
+		return
+	}
+	if err := a.store.SoftDelete(trip.ID, "family", familyID); err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/t/"+trip.Token+"/families", http.StatusSeeOther)
+}
+
+func (a *App) createPerson(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	familyID, err := strconv.ParseInt(r.FormValue("family_id"), 10, 64)
+	if err != nil {
+		a.serverError(w, r, errors.New("error.invalid_family"))
+		return
+	}
+	if _, err := a.store.CreatePerson(trip.ID, familyID, r.FormValue("name")); err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/t/"+trip.Token+"/families", http.StatusSeeOther)
+}
+
+func (a *App) deletePerson(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	personID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.notFound(w, r)
+		return
+	}
+	if err := a.store.SoftDelete(trip.ID, "person", personID); err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/t/"+trip.Token+"/families", http.StatusSeeOther)
+}
+
+func (a *App) eventsPage(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	events, err := a.store.ListEvents(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	a.render(w, r, "events.html", pageData{Trip: trip, Events: events})
+}
+
+func (a *App) createEvent(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	event, err := a.store.CreateEvent(
+		trip.ID,
+		r.FormValue("name"),
+		r.FormValue("event_date"),
+		r.FormValue("event_type"),
+	)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/t/%s/events/%d", trip.Token, event.ID), http.StatusSeeOther)
+}
+
+func (a *App) eventPage(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	eventID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.notFound(w, r)
+		return
+	}
+	event, err := a.store.GetEvent(trip.ID, eventID)
+	if err != nil {
+		a.notFound(w, r)
+		return
+	}
+	families, err := a.store.ListFamilies(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	people, err := a.store.ListPeople(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	participations, err := a.store.ListParticipations(trip.ID, event.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	participationMap := make(map[int64]int64)
+	for _, participation := range participations {
+		if participation.PersonID != 0 {
+			participationMap[participation.PersonID] = participation.WeightMicro
+		} else {
+			participationMap[-participation.FamilyID] = participation.WeightMicro
+		}
+	}
+	personWeights := make(map[int64]int64)
+	familyWeights := make(map[int64]int64)
+	for _, participation := range participations {
+		if participation.PersonID != 0 {
+			personWeights[participation.PersonID] = participation.WeightMicro
+		} else {
+			familyWeights[participation.FamilyID] = participation.WeightMicro
+		}
+	}
+	a.render(w, r, "event.html", pageData{
+		Trip:           trip,
+		Event:          event,
+		Families:       families,
+		People:         people,
+		Participations: participationMap,
+		PersonWeights:  personWeights,
+		FamilyWeights:  familyWeights,
+	})
+}
+
+func (a *App) updateParticipation(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	eventID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.notFound(w, r)
+		return
+	}
+	families, err := a.store.ListFamilies(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	people, err := a.store.ListPeople(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	participations := make([]store.Participation, 0)
+	for _, family := range families {
+		if family.PaymentMode == "one_payer" {
+			rawWeight := r.FormValue(fmt.Sprintf("family_%d", family.ID))
+			weight, err := parseWeight(rawWeight)
+			if err != nil {
+				a.serverError(w, r, err)
+				return
+			}
+			if weight > 0 {
+				participations = append(participations, store.Participation{
+					TripID:      trip.ID,
+					EventID:     eventID,
+					FamilyID:    family.ID,
+					WeightMicro: weight,
+				})
+			}
+		}
+	}
+	for _, person := range people {
+		rawWeight := r.FormValue(fmt.Sprintf("person_%d", person.ID))
+		weight, err := parseWeight(rawWeight)
+		if err != nil {
+			a.serverError(w, r, err)
+			return
+		}
+		if weight > 0 {
+			participations = append(participations, store.Participation{
+				TripID:      trip.ID,
+				EventID:     eventID,
+				FamilyID:    person.FamilyID,
+				PersonID:    person.ID,
+				WeightMicro: weight,
+			})
+		}
+	}
+	if err := a.store.SetParticipation(trip.ID, eventID, participations); err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/t/%s/events/%d", trip.Token, eventID), http.StatusSeeOther)
+}
+
+func (a *App) deleteEvent(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	eventID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.notFound(w, r)
+		return
+	}
+	if err := a.store.SoftDelete(trip.ID, "event", eventID); err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/t/"+trip.Token+"/events", http.StatusSeeOther)
+}
+
+func (a *App) billsPage(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	families, err := a.store.ListFamilies(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	people, err := a.store.ListPeople(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	events, err := a.store.ListEvents(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	bills, err := a.store.ListBills(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	payerNames := make(map[int64]string)
+	for _, person := range people {
+		payerNames[person.ID] = person.Name
+	}
+	a.render(w, r, "bills.html", pageData{
+		Trip:       trip,
+		Families:   families,
+		People:     people,
+		Events:     events,
+		Bills:      bills,
+		PayerNames: payerNames,
+	})
+}
+
+func (a *App) createBill(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	payerID, err := strconv.ParseInt(r.FormValue("payer_person_id"), 10, 64)
+	if err != nil {
+		a.serverError(w, r, errors.New("error.invalid_payer"))
+		return
+	}
+	amountCents, err := parseAmountCents(r.FormValue("amount"))
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	eventIDs := make([]int64, 0)
+	for _, value := range r.PostForm["events"] {
+		eventID, err := strconv.ParseInt(value, 10, 64)
+		if err == nil {
+			eventIDs = append(eventIDs, eventID)
+		}
+	}
+	if _, err := a.store.CreateBill(
+		trip.ID,
+		r.FormValue("description"),
+		r.FormValue("bill_date"),
+		payerID,
+		amountCents,
+		r.FormValue("note"),
+		eventIDs,
+	); err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/t/"+trip.Token+"/bills", http.StatusSeeOther)
+}
+
+func (a *App) deleteBill(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	billID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.notFound(w, r)
+		return
+	}
+	if err := a.store.SoftDelete(trip.ID, "bill", billID); err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/t/"+trip.Token+"/bills", http.StatusSeeOther)
+}
+
+func (a *App) auditPage(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	records, err := a.store.ListAudit(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	a.render(w, r, "audit.html", pageData{Trip: trip, AuditRecords: records})
+}
+
+func (a *App) recoveryPage(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	deleted, err := a.store.ListDeletedEntities(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	a.render(w, r, "recovery.html", pageData{Trip: trip, Deleted: deleted})
+}
+
+func (a *App) restoreEntity(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	entityID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.notFound(w, r)
+		return
+	}
+	if err := a.store.Restore(trip.ID, r.PathValue("type"), entityID); err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/t/"+trip.Token+"/recovery", http.StatusSeeOther)
+}
+
+func (a *App) calculateBalances(trip store.Trip) ([]balanceView, []settlementView, error) {
+	people, err := a.store.ListPeople(trip.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	families, err := a.store.ListFamilies(trip.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	bills, err := a.store.ListBills(trip.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	personByID := make(map[int64]store.Person)
+	familyByID := make(map[int64]store.Family)
+	for _, person := range people {
+		personByID[person.ID] = person
+	}
+	for _, family := range families {
+		familyByID[family.ID] = family
+	}
+
+	paid := make(map[int64]int64)
+	owed := make(map[int64]int64)
+	for _, person := range people {
+		paid[person.ID] = 0
+		owed[person.ID] = 0
+	}
+	for _, bill := range bills {
+		paid[bill.PayerPersonID] += bill.AmountCents
+		eventIDs, err := a.store.ListBillEvents(trip.ID, bill.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		participations, err := a.store.ListParticipationsForEvents(trip.ID, eventIDs)
+		if err != nil {
+			return nil, nil, err
+		}
+		shares := make(map[int64]int64)
+		for _, participation := range participations {
+			family, ok := familyByID[participation.FamilyID]
+			if !ok {
+				continue
+			}
+			if family.PaymentMode == "one_payer" {
+				payerID := family.DefaultPayerID
+				if payerID == 0 {
+					for _, person := range people {
+						if person.FamilyID == family.ID {
+							payerID = person.ID
+							break
+						}
+					}
+				}
+				if payerID != 0 {
+					shares[payerID] += participation.WeightMicro
+				}
+			} else if participation.PersonID != 0 {
+				shares[participation.PersonID] += participation.WeightMicro
+			}
+		}
+		weightShares := make([]split.Share, 0, len(shares))
+		for personID, weight := range shares {
+			weightShares = append(weightShares, split.Share{ID: personID, Weight: weight})
+		}
+		for _, allocation := range split.AllocateCents(bill.AmountCents, weightShares) {
+			owed[allocation.ID] += allocation.Cents
+		}
+	}
+
+	balances := make([]balanceView, 0, len(people))
+	balanceShares := make([]split.Balance, 0, len(people))
+	for _, person := range people {
+		net := paid[person.ID] - owed[person.ID]
+		balances = append(balances, balanceView{
+			Person: person,
+			Paid:   paid[person.ID],
+			Owed:   owed[person.ID],
+			Net:    net,
+		})
+		balanceShares = append(balanceShares, split.Balance{ID: person.ID, Cents: net})
+	}
+
+	settlementShares := split.ComputeSettlements(balanceShares)
+	settlements := make([]settlementView, 0, len(settlementShares))
+	for _, settlement := range settlementShares {
+		from, fromOK := personByID[settlement.FromID]
+		to, toOK := personByID[settlement.ToID]
+		if !fromOK || !toOK {
+			continue
+		}
+		settlements = append(settlements, settlementView{
+			From:  from,
+			To:    to,
+			Cents: settlement.Cents,
+		})
+	}
+	return balances, settlements, nil
+}
+
+func parseWeight(value string) (int64, error) {
+	value = strings.TrimSpace(value)
+	value = strings.ReplaceAll(value, ",", ".")
+	if value == "" {
+		return 0, nil
+	}
+	parts := strings.Split(value, ".")
+	if len(parts) > 2 {
+		return 0, errors.New("error.invalid_weight")
+	}
+	whole, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || whole < 0 {
+		return 0, errors.New("error.invalid_weight")
+	}
+	fraction := int64(0)
+	if len(parts) == 2 {
+		digits := parts[1]
+		if len(digits) > 6 {
+			digits = digits[:6]
+		}
+		for len(digits) < 6 {
+			digits += "0"
+		}
+		fraction, err = strconv.ParseInt(digits, 10, 64)
+		if err != nil {
+			return 0, errors.New("error.invalid_weight")
+		}
+	}
+	if whole > (int64(^uint64(0)>>1)/1000000)-1 {
+		return 0, errors.New("error.weight_too_large")
+	}
+	return whole*1000000 + fraction, nil
+}
+
+func formatWeight(weight int64) string {
+	if weight == 0 {
+		return "0"
+	}
+	whole := weight / 1000000
+	fraction := weight % 1000000
+	if fraction == 0 {
+		return strconv.FormatInt(whole, 10)
+	}
+	digits := fmt.Sprintf("%06d", fraction)
+	digits = strings.TrimRight(digits, "0")
+	return fmt.Sprintf("%d.%s", whole, digits)
+}
+
+func parseAmountCents(value string) (int64, error) {
+	value = strings.TrimSpace(value)
+	value = strings.ReplaceAll(value, ",", ".")
+	if value == "" {
+		return 0, errors.New("error.amount_required")
+	}
+	parts := strings.Split(value, ".")
+	if len(parts) > 2 {
+		return 0, errors.New("error.invalid_amount")
+	}
+	whole, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || whole < 0 {
+		return 0, errors.New("error.invalid_amount")
+	}
+	cents := int64(0)
+	if len(parts) == 2 {
+		fraction := parts[1]
+		if len(fraction) > 2 {
+			return 0, errors.New("error.amount_two_decimal_places")
+		}
+		for len(fraction) < 2 {
+			fraction += "0"
+		}
+		cents, err = strconv.ParseInt(fraction, 10, 64)
+		if err != nil {
+			return 0, errors.New("error.invalid_amount")
+		}
+	}
+	if whole > (int64(^uint64(0)>>1)/100)-1 {
+		return 0, errors.New("error.amount_too_large")
+	}
+	amount := whole*100 + cents
+	if amount <= 0 {
+		return 0, errors.New("error.amount_must_be_positive")
+	}
+	return amount, nil
+}
+
+func (a *App) serverError(w http.ResponseWriter, r *http.Request, err error) {
+	language := i18n.FromRequest(r)
+	message := i18n.T(language, "error.server")
+	if strings.HasPrefix(err.Error(), "error.") {
+		message = i18n.T(language, err.Error())
+	}
+	http.Error(w, message, http.StatusInternalServerError)
+}
+
+func (a *App) notFound(w http.ResponseWriter, r *http.Request) {
+	http.Error(w, i18n.T(i18n.FromRequest(r), "error.not_found"), http.StatusNotFound)
+}

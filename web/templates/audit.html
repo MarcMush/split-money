@@ -1,0 +1,25 @@
+{{define "audit.html"}}
+{{template "layout" .}}
+{{end}}
+
+{{define "audit_content"}}
+<div class="page-heading">
+  <h1>{{t .Language "audit.title"}}</h1>
+</div>
+<section class="card">
+  {{if .AuditRecords}}
+  <ol class="audit-list">
+  {{range .AuditRecords}}
+    <li>
+      <div><strong>{{auditAction $.Language .Action}}</strong> {{auditEntity $.Language .EntityType}} #{{.EntityID}}</div>
+      <small>{{unixDate $.Language .CreatedAt}} - {{if eq .Actor "shared-link"}}{{t $.Language "actor.shared_link"}}{{else}}{{.Actor}}{{end}}</small>
+      {{if .BeforeJSON}}<details><summary>{{t $.Language "audit.before"}}</summary><pre>{{.BeforeJSON}}</pre></details>{{end}}
+      {{if .AfterJSON}}<details><summary>{{t $.Language "audit.after"}}</summary><pre>{{.AfterJSON}}</pre></details>{{end}}
+    </li>
+  {{end}}
+  </ol>
+  {{else}}
+  <p>{{t .Language "audit.empty"}}</p>
+  {{end}}
+</section>
+{{end}}

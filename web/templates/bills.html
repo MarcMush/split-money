@@ -1,0 +1,63 @@
+{{define "bills.html"}}
+{{template "layout" .}}
+{{end}}
+
+{{define "bills_content"}}
+<div class="page-heading">
+  <h1>{{t .Language "bills.title"}}</h1>
+</div>
+
+<section class="card">
+  <h2>{{t .Language "bills.add"}}</h2>
+  {{if and .People .Events}}
+  <form method="post" action="/t/{{.Trip.Token}}/bills" class="form-grid">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>{{t .Language "bills.description"}}<input name="description" required placeholder="{{t .Language "bills.placeholder"}}"></label>
+    <label>{{t .Language "bills.amount"}} ({{.Trip.Currency}})<input name="amount" inputmode="decimal" required placeholder="{{t .Language "bills.amount_placeholder"}}"></label>
+    <label>{{t .Language "bills.date"}}<input name="bill_date" type="date" value="{{.Trip.StartDate}}" required></label>
+    <label>{{t .Language "bills.payer"}}
+      <select name="payer_person_id" required>
+        {{range .People}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+      </select>
+    </label>
+    <label>{{t .Language "bills.note"}}<textarea name="note" rows="3"></textarea></label>
+    <fieldset>
+      <legend>{{t .Language "bills.linked_events"}}</legend>
+      {{range .Events}}
+        <label class="check"><input type="checkbox" name="events" value="{{.ID}}"> {{.Date}} - {{.Name}}</label>
+      {{end}}
+    </fieldset>
+    <button type="submit">{{t .Language "bills.add"}}</button>
+  </form>
+  {{else}}
+  <p>{{t .Language "bills.require_setup"}}</p>
+  {{end}}
+</section>
+
+<section class="card">
+  <h2>{{t .Language "bills.list"}}</h2>
+  {{if .Bills}}
+  <table>
+    <thead><tr><th>{{t .Language "bills.date"}}</th><th>{{t .Language "bills.description"}}</th><th>{{t .Language "bills.payer"}}</th><th>{{t .Language "bills.amount"}}</th><th></th></tr></thead>
+    <tbody>
+    {{range .Bills}}
+      <tr>
+        <td>{{.BillDate}}</td>
+        <td>{{.Description}}</td>
+        <td>{{index $.PayerNames .PayerPersonID}}</td>
+        <td>{{money $.Language $.Trip.Currency .AmountCents}}</td>
+        <td>
+          <form method="post" action="/t/{{$.Trip.Token}}/bills/{{.ID}}/delete" onsubmit="return confirm('{{t $.Language "confirm.delete_bill"}}')">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <button class="link danger" type="submit">{{t $.Language "common.delete"}}</button>
+          </form>
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p>{{t .Language "bills.empty"}}</p>
+  {{end}}
+</section>
+{{end}}

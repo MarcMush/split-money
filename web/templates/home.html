@@ -1,0 +1,31 @@
+{{define "home.html"}}
+{{template "layout" .}}
+{{end}}
+
+{{define "home_content"}}
+<section class="narrow">
+  <h1>{{t .Language "home.title"}}</h1>
+  <p>{{t .Language "home.description"}}</p>
+  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+  <form method="post" action="/trips" class="form-grid">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>
+      {{t .Language "trip.name"}}
+      <input name="name" required placeholder="{{t .Language "trip.placeholder"}}">
+    </label>
+    <label>
+      {{t .Language "trip.currency"}}
+      <input name="currency" required value="EUR" maxlength="8">
+    </label>
+    <label>
+      {{t .Language "trip.start_date"}}
+      <input name="start_date" type="date">
+    </label>
+    <label>
+      {{t .Language "trip.end_date"}}
+      <input name="end_date" type="date">
+    </label>
+    <button type="submit">{{t .Language "trip.create"}}</button>
+  </form>
+</section>
+{{end}}

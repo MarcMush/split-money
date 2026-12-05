@@ -1,0 +1,45 @@
+{{define "event.html"}}
+{{template "layout" .}}
+{{end}}
+
+{{define "event_content"}}
+<div class="page-heading">
+  <div>
+    <p class="eyebrow">{{.Event.Date}} - {{eventType .Language .Event.Type}}</p>
+    <h1>{{.Event.Name}}</h1>
+  </div>
+  <form method="post" action="/t/{{.Trip.Token}}/events/{{.Event.ID}}/delete" onsubmit="return confirm('{{t .Language "confirm.delete_event"}}')">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button class="danger" type="submit">{{t .Language "event.delete"}}</button>
+  </form>
+</div>
+
+<section class="card">
+  <h2>{{t .Language "participation.title"}}</h2>
+  <p>{{t .Language "participation.description"}} <strong>0.5</strong> {{t .Language "participation.allowed"}}</p>
+  <form method="post" action="/t/{{.Trip.Token}}/events/{{.Event.ID}}/participation">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    {{range .Families}}
+      {{$family := .}}
+      {{if eq .PaymentMode "one_payer"}}
+        <fieldset>
+          <legend>{{.Name}} - {{t $.Language "participation.one_family_share"}}</legend>
+          <label>{{t $.Language "participation.weight"}}
+            <input name="family_{{.ID}}" inputmode="decimal" value="{{with index $.FamilyWeights .ID}}{{weight .}}{{end}}" placeholder="0">
+          </label>
+        </fieldset>
+      {{else}}
+        <fieldset>
+          <legend>{{.Name}} - {{t $.Language "participation.independent_members"}}</legend>
+          {{range $.People}}{{if eq .FamilyID $family.ID}}
+            <label>{{.Name}}
+              <input name="person_{{.ID}}" inputmode="decimal" value="{{with index $.PersonWeights .ID}}{{weight .}}{{end}}" placeholder="0">
+            </label>
+          {{end}}{{end}}
+        </fieldset>
+      {{end}}
+    {{end}}
+    <button type="submit">{{t .Language "participation.save"}}</button>
+  </form>
+</section>
+{{end}}

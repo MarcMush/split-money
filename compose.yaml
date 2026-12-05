@@ -1,0 +1,11 @@
+services:
+  split-money:
+    build: .
+    ports:
+      - "28080:8080"
+    volumes:
+      - split-money-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  split-money-data:

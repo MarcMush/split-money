@@ -1,0 +1,76 @@
+{{define "families.html"}}
+{{template "layout" .}}
+{{end}}
+
+{{define "families_content"}}
+<div class="page-heading">
+  <h1>{{t .Language "families.title"}}</h1>
+</div>
+
+<section class="card">
+  <h2>{{t .Language "families.add"}}</h2>
+  <form method="post" action="/t/{{.Trip.Token}}/families" class="form-grid">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>{{t .Language "families.name"}}<input name="name" required placeholder="Dupont"></label>
+    <label>{{t .Language "families.payment_mode"}}
+      <select name="payment_mode">
+        <option value="independent">{{t .Language "families.independent"}}</option>
+        <option value="one_payer">{{t .Language "families.one_payer"}}</option>
+      </select>
+    </label>
+    <label>{{t .Language "families.default_payer_name"}} <small>({{t .Language "families.one_payer_hint"}})</small>
+      <input name="default_payer_name" placeholder="{{t .Language "families.default_payer_placeholder"}}">
+    </label>
+    <button type="submit">{{t .Language "families.add"}}</button>
+  </form>
+</section>
+
+{{range .Families}}
+{{$family := .}}
+<section class="card">
+  <div class="card-heading">
+    <h2>{{$family.Name}}</h2>
+    <form method="post" action="/t/{{$.Trip.Token}}/families/{{$family.ID}}/delete" onsubmit="return confirm('{{t $.Language "confirm.delete_family"}}')">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <button class="danger" type="submit">{{t $.Language "common.delete"}}</button>
+    </form>
+  </div>
+  <form method="post" action="/t/{{$.Trip.Token}}/families/{{$family.ID}}/update" class="form-grid">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <label>{{t $.Language "families.name"}}<input name="name" value="{{$family.Name}}" required></label>
+    <label>{{t $.Language "families.payment_mode"}}
+      <select name="payment_mode">
+        <option value="independent" {{if eq $family.PaymentMode "independent"}}selected{{end}}>{{t $.Language "families.independent"}}</option>
+        <option value="one_payer" {{if eq $family.PaymentMode "one_payer"}}selected{{end}}>{{t $.Language "families.one_payer"}}</option>
+      </select>
+    </label>
+    <label>{{t $.Language "families.default_payer"}}
+      <select name="default_payer_id">
+        <option value="0">{{t $.Language "families.no_payer"}}</option>
+        {{range $.People}}{{if eq .FamilyID $family.ID}}<option value="{{.ID}}" {{if eq .ID $family.DefaultPayerID}}selected{{end}}>{{.Name}}</option>{{end}}{{end}}
+      </select>
+    </label>
+    <button type="submit">{{t $.Language "common.save"}}</button>
+  </form>
+
+  <h3>{{t $.Language "families.people"}}</h3>
+  <ul class="entity-list">
+  {{range $.People}}{{if eq .FamilyID $family.ID}}
+    <li>
+      <span>{{.Name}}</span>
+      <form method="post" action="/t/{{$.Trip.Token}}/people/{{.ID}}/delete" onsubmit="return confirm('{{t $.Language "confirm.delete_person"}}')">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <button class="link danger" type="submit">{{t $.Language "common.delete"}}</button>
+      </form>
+    </li>
+  {{end}}{{end}}
+  </ul>
+  <form method="post" action="/t/{{$.Trip.Token}}/people" class="inline-form">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <input type="hidden" name="family_id" value="{{$family.ID}}">
+    <label><span class="sr-only">{{t $.Language "families.person_name"}}</span><input name="name" required placeholder="{{t $.Language "families.person_name"}}"></label>
+    <button type="submit">{{t $.Language "families.add_person"}}</button>
+  </form>
+</section>
+{{end}}
+{{end}}

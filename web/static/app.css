@@ -1,0 +1,206 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #172033;
+  background: #f4f6fa;
+  line-height: 1.5;
+}
+
+* { box-sizing: border-box; }
+
+body { margin: 0; }
+
+a { color: #1d4ed8; }
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.8rem 1.25rem;
+  background: #fff;
+  border-bottom: 1px solid #dde3ec;
+}
+
+.topbar nav { display: flex; gap: 0.75rem; flex-wrap: wrap; }
+.topbar nav a { text-decoration: none; }
+.topbar nav a:hover { text-decoration: underline; }
+.brand { font-weight: 800; color: #172033; text-decoration: none; }
+
+.language-switch {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  max-width: 1100px;
+  margin: 0.5rem auto 0;
+  padding: 0 1.25rem;
+}
+
+.language-switch [aria-current="page"] {
+  font-weight: 700;
+  text-decoration: none;
+}
+
+main {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 1.25rem;
+}
+
+.narrow { max-width: 720px; }
+.page-heading,
+.card-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.page-heading { margin-bottom: 1rem; }
+.eyebrow { color: #64748b; margin: 0 0 0.2rem; }
+h1, h2, h3, p { margin-top: 0; }
+h1 { margin-bottom: 0.5rem; }
+h2 { margin-bottom: 0.8rem; }
+
+.card {
+  background: #fff;
+  border: 1px solid #dde3ec;
+  border-radius: 6px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+
+.grid-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem;
+  align-items: end;
+}
+
+label { display: grid; gap: 0.25rem; }
+
+input, select, textarea, button {
+  font: inherit;
+}
+
+input, select, textarea {
+  width: 100%;
+  border: 1px solid #bec7d5;
+  border-radius: 4px;
+  background: #fff;
+  padding: 0.55rem 0.65rem;
+}
+
+button,
+.button {
+  border: 1px solid #1d4ed8;
+  border-radius: 4px;
+  background: #1d4ed8;
+  color: #fff;
+  padding: 0.55rem 0.75rem;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+button.danger {
+  border-color: #b42318;
+  background: #b42318;
+}
+
+button.link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-decoration: underline;
+}
+
+button.danger.link { color: #b42318; }
+
+.inline-form {
+  display: flex;
+  align-items: end;
+  gap: 0.6rem;
+  margin-top: 0.8rem;
+}
+
+.inline-form label { flex: 1; }
+
+fieldset {
+  border: 1px solid #dde3ec;
+  border-radius: 4px;
+  margin: 0.5rem 0;
+  padding: 0.7rem;
+}
+
+fieldset label { margin-bottom: 0.5rem; }
+.check { display: flex; grid-template-columns: auto 1fr; align-items: center; }
+.check input { width: auto; }
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th, td {
+  border-bottom: 1px solid #e7ebf2;
+  padding: 0.55rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+ul, ol { padding-left: 1.25rem; }
+.settlements { list-style: none; padding: 0; }
+.settlements li { border-bottom: 1px solid #e7ebf2; padding: 0.5rem 0; }
+.positive { color: #146c43; }
+.negative { color: #b42318; }
+.error { color: #b42318; }
+
+.settings { max-width: 500px; }
+.settings form { margin-top: 0.75rem; }
+
+.entity-list {
+  list-style: none;
+  padding: 0;
+}
+
+.entity-list li {
+  display: flex;
+  justify-content: space-between;
+  border-bottom: 1px solid #e7ebf2;
+  padding: 0.45rem 0;
+}
+
+.audit-list li { border-bottom: 1px solid #e7ebf2; padding: 0.7rem 0; }
+.audit-list pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #f4f6fa;
+  padding: 0.6rem;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 760px) {
+  .topbar { align-items: flex-start; flex-direction: column; }
+  .grid-two,
+  .form-grid { grid-template-columns: 1fr; }
+  .page-heading { align-items: flex-start; flex-direction: column; }
+  main { padding: 0.75rem; }
+  table { display: block; overflow-x: auto; }
+}

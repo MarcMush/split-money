@@ -1,0 +1,21 @@
+FROM golang:1.26-alpine AS build
+
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/split-money ./cmd/split-money
+
+FROM alpine:3.21
+
+RUN addgroup -S splitmoney && adduser -S -G splitmoney splitmoney
+WORKDIR /app
+COPY --from=build /out/split-money /app/split-money
+
+RUN mkdir -p /app/data && chown -R splitmoney:splitmoney /app
+USER splitmoney
+EXPOSE 8080
+ENV DB_PATH=/app/data/split-money.db
+ENV ADDRESS=:8080
+
+CMD ["/app/split-money"]
