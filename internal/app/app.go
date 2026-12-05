@@ -38,6 +38,7 @@ type pageData struct {
 	Participations map[int64]int64
 	PersonWeights  map[int64]int64
 	FamilyWeights  map[int64]int64
+	FamilyChecked  map[int64]bool
 	PayerNames     map[int64]string
 	Balances       []balanceView
 	Settlements    []settlementView
@@ -157,6 +158,7 @@ func (a *App) Handler() http.Handler {
 
 	staticFiles, _ := fs.Sub(web.Files, "static")
 	mux.Handle("GET /static/app.css", http.StripPrefix("/static/", http.FileServer(http.FS(staticFiles))))
+	mux.Handle("GET /static/app.js", http.StripPrefix("/static/", http.FileServer(http.FS(staticFiles))))
 
 	return a.middleware(mux)
 }
@@ -317,7 +319,7 @@ func (a *App) dashboard(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	people, err := a.store.ListPeople(trip.ID)
+	people, err := a.store.ListNamedPeople(trip.ID)
 	if err != nil {
 		a.serverError(w, r, err)
 		return
@@ -376,7 +378,7 @@ func (a *App) familiesPage(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	people, err := a.store.ListPeople(trip.ID)
+	people, err := a.store.ListNamedPeople(trip.ID)
 	if err != nil {
 		a.serverError(w, r, err)
 		return
@@ -396,8 +398,8 @@ func (a *App) createFamily(w http.ResponseWriter, r *http.Request) {
 	_, err := a.store.CreateFamily(
 		trip.ID,
 		r.FormValue("name"),
-		r.FormValue("payment_mode"),
-		r.FormValue("default_payer_name"),
+		familyPaymentMode(r),
+		familyMemberCount(r),
 	)
 	if err != nil {
 		a.serverError(w, r, err)
@@ -416,13 +418,12 @@ func (a *App) updateFamily(w http.ResponseWriter, r *http.Request) {
 		a.notFound(w, r)
 		return
 	}
-	defaultPayerID, _ := strconv.ParseInt(r.FormValue("default_payer_id"), 10, 64)
 	if err := a.store.UpdateFamily(
 		trip.ID,
 		familyID,
 		r.FormValue("name"),
-		r.FormValue("payment_mode"),
-		defaultPayerID,
+		familyPaymentMode(r),
+		familyMemberCount(r),
 	); err != nil {
 		a.serverError(w, r, err)
 		return
@@ -532,7 +533,7 @@ func (a *App) eventPage(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	people, err := a.store.ListPeople(trip.ID)
+	people, err := a.store.ListNamedPeople(trip.ID)
 	if err != nil {
 		a.serverError(w, r, err)
 		return
@@ -552,11 +553,14 @@ func (a *App) eventPage(w http.ResponseWriter, r *http.Request) {
 	}
 	personWeights := make(map[int64]int64)
 	familyWeights := make(map[int64]int64)
+	familyChecked := make(map[int64]bool)
 	for _, participation := range participations {
 		if participation.PersonID != 0 {
 			personWeights[participation.PersonID] = participation.WeightMicro
+			familyChecked[participation.FamilyID] = true
 		} else {
 			familyWeights[participation.FamilyID] = participation.WeightMicro
+			familyChecked[participation.FamilyID] = true
 		}
 	}
 	a.render(w, r, "event.html", pageData{
@@ -567,6 +571,7 @@ func (a *App) eventPage(w http.ResponseWriter, r *http.Request) {
 		Participations: participationMap,
 		PersonWeights:  personWeights,
 		FamilyWeights:  familyWeights,
+		FamilyChecked:  familyChecked,
 	})
 }
 
@@ -585,31 +590,39 @@ func (a *App) updateParticipation(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	people, err := a.store.ListPeople(trip.ID)
+	people, err := a.store.ListNamedPeople(trip.ID)
 	if err != nil {
 		a.serverError(w, r, err)
 		return
 	}
 	participations := make([]store.Participation, 0)
 	for _, family := range families {
-		if family.PaymentMode == "one_payer" {
-			rawWeight := r.FormValue(fmt.Sprintf("family_%d", family.ID))
-			weight, err := parseWeight(rawWeight)
+		if r.FormValue(fmt.Sprintf("family_%d", family.ID)) != "on" {
+			continue
+		}
+		if family.PaymentMode == "together" {
+			rawCount := r.FormValue(fmt.Sprintf("family_count_%d", family.ID))
+			count, err := strconv.ParseInt(strings.TrimSpace(rawCount), 10, 64)
 			if err != nil {
-				a.serverError(w, r, err)
+				a.serverError(w, r, errors.New("error.member_count_invalid"))
 				return
 			}
-			if weight > 0 {
-				participations = append(participations, store.Participation{
-					TripID:      trip.ID,
-					EventID:     eventID,
-					FamilyID:    family.ID,
-					WeightMicro: weight,
-				})
+			if count < 1 || count > 1000 {
+				a.serverError(w, r, errors.New("error.member_count_invalid"))
+				return
 			}
+			participations = append(participations, store.Participation{
+				TripID:      trip.ID,
+				EventID:     eventID,
+				FamilyID:    family.ID,
+				WeightMicro: count * 1000000,
+			})
 		}
 	}
 	for _, person := range people {
+		if r.FormValue(fmt.Sprintf("person_selected_%d", person.ID)) != "on" {
+			continue
+		}
 		rawWeight := r.FormValue(fmt.Sprintf("person_%d", person.ID))
 		weight, err := parseWeight(rawWeight)
 		if err != nil {
@@ -660,7 +673,7 @@ func (a *App) billsPage(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	people, err := a.store.ListPeople(trip.ID)
+	people, err := a.store.ListBillPayers(trip.ID)
 	if err != nil {
 		a.serverError(w, r, err)
 		return
@@ -787,7 +800,7 @@ func (a *App) restoreEntity(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) calculateBalances(trip store.Trip) ([]balanceView, []settlementView, error) {
-	people, err := a.store.ListPeople(trip.ID)
+	people, err := a.store.ListBillPayers(trip.ID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -831,7 +844,7 @@ func (a *App) calculateBalances(trip store.Trip) ([]balanceView, []settlementVie
 			if !ok {
 				continue
 			}
-			if family.PaymentMode == "one_payer" {
+			if family.PaymentMode == "together" {
 				payerID := family.DefaultPayerID
 				if payerID == 0 {
 					for _, person := range people {
@@ -885,6 +898,24 @@ func (a *App) calculateBalances(trip store.Trip) ([]balanceView, []settlementVie
 		})
 	}
 	return balances, settlements, nil
+}
+
+func familyPaymentMode(r *http.Request) string {
+	if r.FormValue("separate_members") == "on" {
+		return "separate"
+	}
+	return "together"
+}
+
+func familyMemberCount(r *http.Request) int64 {
+	if r.FormValue("separate_members") == "on" {
+		return 0
+	}
+	count, err := strconv.ParseInt(strings.TrimSpace(r.FormValue("member_count")), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return count
 }
 
 func parseWeight(value string) (int64, error) {

@@ -21,23 +21,29 @@
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     {{range .Families}}
       {{$family := .}}
-      {{if eq .PaymentMode "one_payer"}}
-        <fieldset>
-          <legend>{{.Name}} - {{t $.Language "participation.one_family_share"}}</legend>
-          <label>{{t $.Language "participation.weight"}}
-            <input name="family_{{.ID}}" inputmode="decimal" value="{{with index $.FamilyWeights .ID}}{{weight .}}{{end}}" placeholder="0">
+      <fieldset data-family-participation>
+        <legend>
+          <label class="check">
+            <input type="checkbox" name="family_{{$family.ID}}" data-family-toggle {{if index $.FamilyChecked $family.ID}}checked{{end}}>
+            {{$family.Name}}
           </label>
-        </fieldset>
-      {{else}}
-        <fieldset>
-          <legend>{{.Name}} - {{t $.Language "participation.independent_members"}}</legend>
-          {{range $.People}}{{if eq .FamilyID $family.ID}}
-            <label>{{.Name}}
-              <input name="person_{{.ID}}" inputmode="decimal" value="{{with index $.PersonWeights .ID}}{{weight .}}{{end}}" placeholder="0">
+        </legend>
+        <div data-family-details {{if not (index $.FamilyChecked $family.ID)}}hidden{{end}}>
+          {{if eq $family.PaymentMode "together"}}
+            <label>{{t $.Language "participation.member_count"}}
+              <input name="family_count_{{$family.ID}}" type="number" min="1" max="1000" value="{{if index $.FamilyWeights $family.ID}}{{weight (index $.FamilyWeights $family.ID)}}{{else}}{{$family.MemberCount}}{{end}}">
             </label>
-          {{end}}{{end}}
-        </fieldset>
-      {{end}}
+          {{else}}
+            {{range $.People}}{{if eq .FamilyID $family.ID}}
+              <label class="check">
+                <input type="checkbox" name="person_selected_{{.ID}}" {{if index $.PersonWeights .ID}}checked{{end}}>
+                {{.Name}}
+                <input name="person_{{.ID}}" inputmode="decimal" type="text" value="{{if index $.PersonWeights .ID}}{{weight (index $.PersonWeights .ID)}}{{else}}1{{end}}" aria-label="{{.Name}}">
+              </label>
+            {{end}}{{end}}
+          {{end}}
+        </div>
+      </fieldset>
     {{end}}
     <button type="submit">{{t .Language "participation.save"}}</button>
   </form>

@@ -6,7 +6,8 @@ multi-day holidays.
 ## Features
 
 - Shared trip links with no accounts or permissions
-- Families that pay independently or through one payer
+- Families with members who pay separately, or families that pay together with a member count
+- Family checkboxes for event participation, with member details or a member count
 - Decimal participation weights for days, meals, and activities
 - Bills linked to one or more events
 - Exact-cent bill allocation and suggested settlements

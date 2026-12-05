@@ -33,15 +33,17 @@ type Family struct {
 	Name           string
 	PaymentMode    string
 	DefaultPayerID int64
+	MemberCount    int64
 	DeletedAt      int64
 }
 
 type Person struct {
-	ID        int64
-	TripID    int64
-	FamilyID  int64
-	Name      string
-	DeletedAt int64
+	ID               int64
+	TripID           int64
+	FamilyID         int64
+	Name             string
+	IsHouseholdPayer bool
+	DeletedAt        int64
 }
 
 type Event struct {
@@ -145,8 +147,9 @@ func (s *Store) migrate() error {
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			trip_id INTEGER NOT NULL,
 			name TEXT NOT NULL,
-			payment_mode TEXT NOT NULL CHECK(payment_mode IN ('one_payer','independent')),
+			payment_mode TEXT NOT NULL CHECK(payment_mode IN ('together','separate')),
 			default_payer_id INTEGER,
+			member_count INTEGER NOT NULL DEFAULT 1,
 			deleted_at INTEGER NOT NULL DEFAULT 0,
 			created_at INTEGER NOT NULL,
 			FOREIGN KEY(trip_id) REFERENCES trips(id) ON DELETE RESTRICT
@@ -156,6 +159,7 @@ func (s *Store) migrate() error {
 			trip_id INTEGER NOT NULL,
 			family_id INTEGER NOT NULL,
 			name TEXT NOT NULL,
+			is_household_payer INTEGER NOT NULL DEFAULT 0,
 			deleted_at INTEGER NOT NULL DEFAULT 0,
 			created_at INTEGER NOT NULL,
 			FOREIGN KEY(trip_id) REFERENCES trips(id) ON DELETE RESTRICT,
@@ -362,14 +366,20 @@ func (s *Store) getTripByID(tripID int64) (Trip, error) {
 	return trip, err
 }
 
-func (s *Store) CreateFamily(tripID int64, name, paymentMode, defaultPayerName string) (Family, error) {
+func (s *Store) CreateFamily(tripID int64, name, paymentMode string, memberCount int64) (Family, error) {
 	name = strings.TrimSpace(name)
 	paymentMode = strings.TrimSpace(paymentMode)
 	if name == "" {
 		return Family{}, errors.New("error.family_name_required")
 	}
-	if paymentMode != "one_payer" && paymentMode != "independent" {
+	if paymentMode != "together" && paymentMode != "separate" {
 		return Family{}, errors.New("error.payment_mode_invalid")
+	}
+	if paymentMode == "together" && (memberCount < 1 || memberCount > 1000) {
+		return Family{}, errors.New("error.member_count_invalid")
+	}
+	if paymentMode == "separate" {
+		memberCount = 0
 	}
 
 	tx, err := s.DB.Begin()
@@ -377,8 +387,8 @@ func (s *Store) CreateFamily(tripID int64, name, paymentMode, defaultPayerName s
 		return Family{}, err
 	}
 	result, err := tx.Exec(
-		`INSERT INTO families(trip_id, name, payment_mode, created_at) VALUES (?, ?, ?, ?)`,
-		tripID, name, paymentMode, nowUnix(),
+		`INSERT INTO families(trip_id, name, payment_mode, member_count, created_at) VALUES (?, ?, ?, ?, ?)`,
+		tripID, name, paymentMode, memberCount, nowUnix(),
 	)
 	if err != nil {
 		tx.Rollback()
@@ -391,10 +401,10 @@ func (s *Store) CreateFamily(tripID int64, name, paymentMode, defaultPayerName s
 	}
 
 	var defaultPayerID int64
-	if paymentMode == "one_payer" && strings.TrimSpace(defaultPayerName) != "" {
+	if paymentMode == "together" {
 		personResult, err := tx.Exec(
-			`INSERT INTO people(trip_id, family_id, name, created_at) VALUES (?, ?, ?, ?)`,
-			tripID, familyID, strings.TrimSpace(defaultPayerName), nowUnix(),
+			`INSERT INTO people(trip_id, family_id, name, is_household_payer, created_at) VALUES (?, ?, ?, 1, ?)`,
+			tripID, familyID, name, nowUnix(),
 		)
 		if err != nil {
 			tx.Rollback()
@@ -411,13 +421,13 @@ func (s *Store) CreateFamily(tripID int64, name, paymentMode, defaultPayerName s
 		}
 	}
 
-	family := Family{ID: familyID, TripID: tripID, Name: name, PaymentMode: paymentMode, DefaultPayerID: defaultPayerID}
+	family := Family{ID: familyID, TripID: tripID, Name: name, PaymentMode: paymentMode, DefaultPayerID: defaultPayerID, MemberCount: memberCount}
 	if err := s.auditTx(tx, tripID, "create", "family", familyID, nil, family); err != nil {
 		tx.Rollback()
 		return Family{}, err
 	}
 	if defaultPayerID != 0 {
-		person := Person{ID: defaultPayerID, TripID: tripID, FamilyID: familyID, Name: strings.TrimSpace(defaultPayerName)}
+		person := Person{ID: defaultPayerID, TripID: tripID, FamilyID: familyID, Name: name, IsHouseholdPayer: true}
 		if err := s.auditTx(tx, tripID, "create", "person", defaultPayerID, nil, person); err != nil {
 			tx.Rollback()
 			return Family{}, err
@@ -429,7 +439,7 @@ func (s *Store) CreateFamily(tripID int64, name, paymentMode, defaultPayerName s
 	return family, nil
 }
 
-func (s *Store) UpdateFamily(tripID, familyID int64, name, paymentMode string, defaultPayerID int64) error {
+func (s *Store) UpdateFamily(tripID, familyID int64, name, paymentMode string, memberCount int64) error {
 	before, err := s.GetFamily(familyID)
 	if err != nil {
 		return err
@@ -437,24 +447,53 @@ func (s *Store) UpdateFamily(tripID, familyID int64, name, paymentMode string, d
 	after := before
 	after.Name = strings.TrimSpace(name)
 	after.PaymentMode = paymentMode
-	after.DefaultPayerID = defaultPayerID
+	after.MemberCount = memberCount
 	if after.Name == "" {
 		return errors.New("error.family_name_required")
 	}
-	if after.PaymentMode != "one_payer" && after.PaymentMode != "independent" {
+	if after.PaymentMode != "together" && after.PaymentMode != "separate" {
 		return errors.New("error.payment_mode_invalid")
 	}
-	if after.PaymentMode == "independent" {
+	if after.PaymentMode == "together" && (memberCount < 1 || memberCount > 1000) {
+		return errors.New("error.member_count_invalid")
+	}
+	if after.PaymentMode == "separate" {
 		after.DefaultPayerID = 0
+		after.MemberCount = 0
 	}
 
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
 	}
+	if after.PaymentMode == "together" {
+		if before.DefaultPayerID == 0 {
+			personResult, err := tx.Exec(
+				`INSERT INTO people(trip_id, family_id, name, is_household_payer, created_at) VALUES (?, ?, ?, 1, ?)`,
+				tripID, familyID, after.Name, nowUnix(),
+			)
+			if err != nil {
+				tx.Rollback()
+				return err
+			}
+			after.DefaultPayerID, err = personResult.LastInsertId()
+			if err != nil {
+				tx.Rollback()
+				return err
+			}
+		} else {
+			if _, err := tx.Exec(
+				`UPDATE people SET name = ?, is_household_payer = 1 WHERE id = ? AND family_id = ?`,
+				after.Name, before.DefaultPayerID, familyID,
+			); err != nil {
+				tx.Rollback()
+				return err
+			}
+		}
+	}
 	if _, err := tx.Exec(
-		`UPDATE families SET name = ?, payment_mode = ?, default_payer_id = ? WHERE id = ?`,
-		after.Name, after.PaymentMode, nullableInt(after.DefaultPayerID), familyID,
+		`UPDATE families SET name = ?, payment_mode = ?, default_payer_id = ?, member_count = ? WHERE id = ?`,
+		after.Name, after.PaymentMode, nullableInt(after.DefaultPayerID), after.MemberCount, familyID,
 	); err != nil {
 		tx.Rollback()
 		return err
@@ -475,18 +514,18 @@ func nullableInt(value int64) any {
 
 func (s *Store) GetFamily(familyID int64) (Family, error) {
 	row := s.DB.QueryRow(
-		`SELECT id, trip_id, name, payment_mode, COALESCE(default_payer_id, 0), deleted_at
+		`SELECT id, trip_id, name, payment_mode, COALESCE(default_payer_id, 0), member_count, deleted_at
 		 FROM families WHERE id = ?`,
 		familyID,
 	)
 	var family Family
-	err := row.Scan(&family.ID, &family.TripID, &family.Name, &family.PaymentMode, &family.DefaultPayerID, &family.DeletedAt)
+	err := row.Scan(&family.ID, &family.TripID, &family.Name, &family.PaymentMode, &family.DefaultPayerID, &family.MemberCount, &family.DeletedAt)
 	return family, err
 }
 
 func (s *Store) ListFamilies(tripID int64) ([]Family, error) {
 	rows, err := s.DB.Query(
-		`SELECT id, trip_id, name, payment_mode, COALESCE(default_payer_id, 0), deleted_at
+		`SELECT id, trip_id, name, payment_mode, COALESCE(default_payer_id, 0), member_count, deleted_at
 		 FROM families WHERE trip_id = ? AND deleted_at = 0 ORDER BY name COLLATE NOCASE`,
 		tripID,
 	)
@@ -497,7 +536,7 @@ func (s *Store) ListFamilies(tripID int64) ([]Family, error) {
 	families := make([]Family, 0)
 	for rows.Next() {
 		var family Family
-		if err := rows.Scan(&family.ID, &family.TripID, &family.Name, &family.PaymentMode, &family.DefaultPayerID, &family.DeletedAt); err != nil {
+		if err := rows.Scan(&family.ID, &family.TripID, &family.Name, &family.PaymentMode, &family.DefaultPayerID, &family.MemberCount, &family.DeletedAt); err != nil {
 			return nil, err
 		}
 		families = append(families, family)
@@ -509,6 +548,13 @@ func (s *Store) CreatePerson(tripID, familyID int64, name string) (Person, error
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return Person{}, errors.New("error.person_name_required")
+	}
+	family, err := s.GetFamily(familyID)
+	if err != nil {
+		return Person{}, err
+	}
+	if family.TripID != tripID || family.PaymentMode != "separate" {
+		return Person{}, errors.New("error.family_not_separate")
 	}
 	tx, err := s.DB.Begin()
 	if err != nil {
@@ -540,7 +586,7 @@ func (s *Store) CreatePerson(tripID, familyID int64, name string) (Person, error
 
 func (s *Store) ListPeople(tripID int64) ([]Person, error) {
 	rows, err := s.DB.Query(
-		`SELECT id, trip_id, family_id, name, deleted_at
+		`SELECT id, trip_id, family_id, name, is_household_payer, deleted_at
 		 FROM people WHERE trip_id = ? AND deleted_at = 0 ORDER BY name COLLATE NOCASE`,
 		tripID,
 	)
@@ -551,9 +597,68 @@ func (s *Store) ListPeople(tripID int64) ([]Person, error) {
 	people := make([]Person, 0)
 	for rows.Next() {
 		var person Person
-		if err := rows.Scan(&person.ID, &person.TripID, &person.FamilyID, &person.Name, &person.DeletedAt); err != nil {
+		var householdPayer int
+		if err := rows.Scan(&person.ID, &person.TripID, &person.FamilyID, &person.Name, &householdPayer, &person.DeletedAt); err != nil {
 			return nil, err
 		}
+		person.IsHouseholdPayer = householdPayer == 1
+		people = append(people, person)
+	}
+	return people, rows.Err()
+}
+
+func (s *Store) ListNamedPeople(tripID int64) ([]Person, error) {
+	rows, err := s.DB.Query(
+		`SELECT p.id, p.trip_id, p.family_id, p.name, p.is_household_payer, p.deleted_at
+		 FROM people p
+		 JOIN families f ON f.id = p.family_id
+		 WHERE p.trip_id = ? AND p.deleted_at = 0
+		   AND f.deleted_at = 0 AND f.payment_mode = 'separate'
+		   AND p.is_household_payer = 0
+		 ORDER BY p.name COLLATE NOCASE`,
+		tripID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	people := make([]Person, 0)
+	for rows.Next() {
+		var person Person
+		var householdPayer int
+		if err := rows.Scan(&person.ID, &person.TripID, &person.FamilyID, &person.Name, &householdPayer, &person.DeletedAt); err != nil {
+			return nil, err
+		}
+		person.IsHouseholdPayer = householdPayer == 1
+		people = append(people, person)
+	}
+	return people, rows.Err()
+}
+
+func (s *Store) ListBillPayers(tripID int64) ([]Person, error) {
+	rows, err := s.DB.Query(
+		`SELECT p.id, p.trip_id, p.family_id, p.name, p.is_household_payer, p.deleted_at
+		 FROM people p
+		 JOIN families f ON f.id = p.family_id
+		 WHERE p.trip_id = ? AND p.deleted_at = 0
+		   AND f.deleted_at = 0
+		   AND ((f.payment_mode = 'separate' AND p.is_household_payer = 0)
+		     OR (f.payment_mode = 'together' AND p.is_household_payer = 1))
+		 ORDER BY f.name COLLATE NOCASE, p.name COLLATE NOCASE`,
+		tripID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	people := make([]Person, 0)
+	for rows.Next() {
+		var person Person
+		var householdPayer int
+		if err := rows.Scan(&person.ID, &person.TripID, &person.FamilyID, &person.Name, &householdPayer, &person.DeletedAt); err != nil {
+			return nil, err
+		}
+		person.IsHouseholdPayer = householdPayer == 1
 		people = append(people, person)
 	}
 	return people, rows.Err()
@@ -956,11 +1061,13 @@ func (s *Store) entitySnapshot(entityType string, entityID int64) (any, error) {
 		return s.GetFamily(entityID)
 	case "person":
 		row := s.DB.QueryRow(
-			`SELECT id, trip_id, family_id, name, deleted_at FROM people WHERE id = ?`,
+			`SELECT id, trip_id, family_id, name, is_household_payer, deleted_at FROM people WHERE id = ?`,
 			entityID,
 		)
 		var person Person
-		err := row.Scan(&person.ID, &person.TripID, &person.FamilyID, &person.Name, &person.DeletedAt)
+		var householdPayer int
+		err := row.Scan(&person.ID, &person.TripID, &person.FamilyID, &person.Name, &householdPayer, &person.DeletedAt)
+		person.IsHouseholdPayer = householdPayer == 1
 		return person, err
 	case "event":
 		row := s.DB.QueryRow(
