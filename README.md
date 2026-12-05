@@ -14,6 +14,17 @@ multi-day holidays.
 - SQLite storage and a Docker deployment
 - English and French interface with a persistent language selector
 
+## Translations
+
+Translations are stored as one JSON catalog per language in
+`internal/i18n/locales/`. The current catalogs are `en.json` and `fr.json`.
+
+To add another language:
+
+1. Add `locales/<language-code>.json`.
+2. Add the language code to `i18n.init`.
+3. Add the language label and behavior to the template or HTTP handlers.
+
 ## Run with Docker Compose
 
 ```sh
