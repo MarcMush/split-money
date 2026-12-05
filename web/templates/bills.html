@@ -10,7 +10,7 @@
 <section class="card">
   <h2>{{t .Language "bills.add"}}</h2>
   {{if and .People .Events}}
-  <form method="post" action="/t/{{.Trip.Token}}/bills" class="form-grid">
+  <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/bills" class="form-grid">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <label>{{t .Language "bills.description"}}<input name="description" required placeholder="{{t .Language "bills.placeholder"}}"></label>
     <label>{{t .Language "bills.amount"}} ({{.Trip.Currency}})<input name="amount" inputmode="decimal" required placeholder="{{t .Language "bills.amount_placeholder"}}"></label>
@@ -47,7 +47,7 @@
         <td>{{index $.PayerNames .PayerPersonID}}</td>
         <td>{{money $.Language $.Trip.Currency .AmountCents}}</td>
         <td>
-          <form method="post" action="/t/{{$.Trip.Token}}/bills/{{.ID}}/delete" onsubmit="return confirm('{{t $.Language "confirm.delete_bill"}}')">
+          <form method="post" action="/{{$.Language}}/t/{{$.Trip.Token}}/bills/{{.ID}}/delete" onsubmit="return confirm('{{t $.Language "confirm.delete_bill"}}')">
             <input type="hidden" name="csrf" value="{{$.CSRF}}">
             <button class="link danger" type="submit">{{t $.Language "common.delete"}}</button>
           </form>

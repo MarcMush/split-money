@@ -35,6 +35,16 @@ Open `http://localhost:8080`.
 
 The `split-money-data` named volume persists the SQLite database across restarts.
 
+## Localized URLs
+
+Localized pages use a language prefix:
+
+- `http://localhost:8080/en`
+- `http://localhost:8080/fr`
+- `http://localhost:8080/fr/t/<trip-token>`
+
+The root URL selects a language from the saved cookie or browser preferences.
+
 ## Run locally
 
 Install Go 1.26 or newer, then:

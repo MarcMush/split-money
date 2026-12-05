@@ -16,7 +16,7 @@
         <td>{{auditEntity $.Language .EntityType}}</td>
         <td>{{.Name}}</td>
         <td>
-          <form method="post" action="/t/{{$.Trip.Token}}/restore/{{.EntityType}}/{{.EntityID}}">
+          <form method="post" action="/{{$.Language}}/t/{{$.Trip.Token}}/restore/{{.EntityType}}/{{.EntityID}}">
             <input type="hidden" name="csrf" value="{{$.CSRF}}">
             <button type="submit">{{t $.Language "common.restore"}}</button>
           </form>

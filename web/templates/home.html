@@ -7,7 +7,7 @@
   <h1>{{t .Language "home.title"}}</h1>
   <p>{{t .Language "home.description"}}</p>
   {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
-  <form method="post" action="/trips" class="form-grid">
+  <form method="post" action="/{{.Language}}/trips" class="form-grid">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <label>
       {{t .Language "trip.name"}}

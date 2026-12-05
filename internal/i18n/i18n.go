@@ -45,7 +45,28 @@ func Normalize(language string) string {
 	return "en"
 }
 
+func Supported(language string) bool {
+	language = strings.ToLower(strings.TrimSpace(language))
+	_, ok := translations[language]
+	return ok
+}
+
+func Languages() []string {
+	languages := make([]string, 0, len(translations))
+	for language := range translations {
+		languages = append(languages, language)
+	}
+	return languages
+}
+
 func FromRequest(r *http.Request) string {
+	pathLanguage := strings.TrimPrefix(r.URL.Path, "/")
+	if separator := strings.IndexByte(pathLanguage, '/'); separator >= 0 {
+		pathLanguage = pathLanguage[:separator]
+	}
+	if pathLanguage != "" && Supported(pathLanguage) {
+		return Normalize(pathLanguage)
+	}
 	if requested := r.URL.Query().Get("lang"); requested != "" {
 		return Normalize(requested)
 	}

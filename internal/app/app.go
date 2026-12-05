@@ -129,31 +129,34 @@ func currencyPrefix(currency string) string {
 
 func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /", a.home)
-	mux.HandleFunc("POST /trips", a.createTrip)
+	mux.HandleFunc("GET /", a.root)
+	mux.HandleFunc("GET /{lang}", a.home)
+	mux.HandleFunc("POST /{lang}/trips", a.createTrip)
 
-	mux.HandleFunc("GET /t/{token}", a.dashboard)
-	mux.HandleFunc("POST /t/{token}/settings", a.updateTrip)
-	mux.HandleFunc("GET /t/{token}/families", a.familiesPage)
-	mux.HandleFunc("POST /t/{token}/families", a.createFamily)
-	mux.HandleFunc("POST /t/{token}/families/{id}/update", a.updateFamily)
-	mux.HandleFunc("POST /t/{token}/families/{id}/delete", a.deleteFamily)
-	mux.HandleFunc("POST /t/{token}/people", a.createPerson)
-	mux.HandleFunc("POST /t/{token}/people/{id}/delete", a.deletePerson)
-	mux.HandleFunc("GET /t/{token}/events", a.eventsPage)
-	mux.HandleFunc("POST /t/{token}/events", a.createEvent)
-	mux.HandleFunc("GET /t/{token}/events/{id}", a.eventPage)
-	mux.HandleFunc("POST /t/{token}/events/{id}/participation", a.updateParticipation)
-	mux.HandleFunc("POST /t/{token}/events/{id}/delete", a.deleteEvent)
-	mux.HandleFunc("GET /t/{token}/bills", a.billsPage)
-	mux.HandleFunc("POST /t/{token}/bills", a.createBill)
-	mux.HandleFunc("POST /t/{token}/bills/{id}/delete", a.deleteBill)
-	mux.HandleFunc("GET /t/{token}/audit", a.auditPage)
-	mux.HandleFunc("GET /t/{token}/recovery", a.recoveryPage)
-	mux.HandleFunc("POST /t/{token}/restore/{type}/{id}", a.restoreEntity)
+	mux.HandleFunc("GET /{lang}/t/{token}", a.dashboard)
+	mux.HandleFunc("POST /{lang}/t/{token}/settings", a.updateTrip)
+	mux.HandleFunc("GET /{lang}/t/{token}/families", a.familiesPage)
+	mux.HandleFunc("POST /{lang}/t/{token}/families", a.createFamily)
+	mux.HandleFunc("POST /{lang}/t/{token}/families/{id}/update", a.updateFamily)
+	mux.HandleFunc("POST /{lang}/t/{token}/families/{id}/delete", a.deleteFamily)
+	mux.HandleFunc("POST /{lang}/t/{token}/people", a.createPerson)
+	mux.HandleFunc("POST /{lang}/t/{token}/people/{id}/delete", a.deletePerson)
+	mux.HandleFunc("GET /{lang}/t/{token}/events", a.eventsPage)
+	mux.HandleFunc("POST /{lang}/t/{token}/events", a.createEvent)
+	mux.HandleFunc("GET /{lang}/t/{token}/events/{id}", a.eventPage)
+	mux.HandleFunc("POST /{lang}/t/{token}/events/{id}/participation", a.updateParticipation)
+	mux.HandleFunc("POST /{lang}/t/{token}/events/{id}/delete", a.deleteEvent)
+	mux.HandleFunc("GET /{lang}/t/{token}/bills", a.billsPage)
+	mux.HandleFunc("POST /{lang}/t/{token}/bills", a.createBill)
+	mux.HandleFunc("POST /{lang}/t/{token}/bills/{id}/delete", a.deleteBill)
+	mux.HandleFunc("GET /{lang}/t/{token}/audit", a.auditPage)
+	mux.HandleFunc("GET /{lang}/t/{token}/recovery", a.recoveryPage)
+	mux.HandleFunc("POST /{lang}/t/{token}/restore/{type}/{id}", a.restoreEntity)
+
+	mux.HandleFunc("GET /t/{token}", a.legacyTripRedirect)
 
 	staticFiles, _ := fs.Sub(web.Files, "static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFiles))))
+	mux.Handle("GET /static/app.css", http.StripPrefix("/static/", http.FileServer(http.FS(staticFiles))))
 
 	return a.middleware(mux)
 }
@@ -165,6 +168,9 @@ func (a *App) middleware(next http.Handler) http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 
 		language := i18n.FromRequest(r)
+		if pathLanguage := firstPathSegment(r.URL.Path); i18n.Supported(pathLanguage) {
+			i18n.SetCookie(w, pathLanguage)
+		}
 		if r.URL.Query().Get("lang") != "" {
 			i18n.SetCookie(w, language)
 		}
@@ -215,6 +221,22 @@ func randomToken() string {
 	return base64.RawURLEncoding.EncodeToString(bytes)
 }
 
+func firstPathSegment(path string) string {
+	path = strings.TrimPrefix(path, "/")
+	if separator := strings.IndexByte(path, '/'); separator >= 0 {
+		path = path[:separator]
+	}
+	return path
+}
+
+func localizedURL(r *http.Request, suffix string) string {
+	language := r.PathValue("lang")
+	if !i18n.Supported(language) {
+		language = i18n.FromRequest(r)
+	}
+	return "/" + language + suffix
+}
+
 func (a *App) csrfFor(r *http.Request) string {
 	cookie, err := r.Cookie("splitmoney_csrf")
 	if err != nil {
@@ -234,10 +256,24 @@ func (a *App) render(w http.ResponseWriter, r *http.Request, name string, data p
 }
 
 func (a *App) home(w http.ResponseWriter, r *http.Request) {
+	if language := r.PathValue("lang"); !i18n.Supported(language) {
+		a.notFound(w, r)
+		return
+	}
 	a.render(w, r, "home.html", pageData{})
 }
 
+func (a *App) root(w http.ResponseWriter, r *http.Request) {
+	language := i18n.FromRequest(r)
+	http.Redirect(w, r, "/"+language, http.StatusTemporaryRedirect)
+}
+
 func (a *App) createTrip(w http.ResponseWriter, r *http.Request) {
+	language := r.PathValue("lang")
+	if !i18n.Supported(language) {
+		a.notFound(w, r)
+		return
+	}
 	trip, err := a.store.CreateTrip(
 		r.FormValue("name"),
 		r.FormValue("start_date"),
@@ -250,16 +286,25 @@ func (a *App) createTrip(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	http.Redirect(w, r, "/t/"+trip.Token, http.StatusSeeOther)
+	http.Redirect(w, r, "/"+language+"/t/"+trip.Token, http.StatusSeeOther)
 }
 
 func (a *App) tripFromRequest(w http.ResponseWriter, r *http.Request) (store.Trip, bool) {
+	if language := r.PathValue("lang"); language != "" && !i18n.Supported(language) {
+		a.notFound(w, r)
+		return store.Trip{}, false
+	}
 	trip, err := a.store.GetTripByToken(r.PathValue("token"))
 	if err != nil {
 		a.notFound(w, r)
 		return store.Trip{}, false
 	}
 	return trip, true
+}
+
+func (a *App) legacyTripRedirect(w http.ResponseWriter, r *http.Request) {
+	language := i18n.FromRequest(r)
+	http.Redirect(w, r, "/"+language+"/t/"+r.PathValue("token"), http.StatusPermanentRedirect)
 }
 
 func (a *App) dashboard(w http.ResponseWriter, r *http.Request) {
@@ -318,7 +363,7 @@ func (a *App) updateTrip(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, "/t/"+trip.Token, http.StatusSeeOther)
+	http.Redirect(w, r, localizedURL(r, "/t/"+trip.Token), http.StatusSeeOther)
 }
 
 func (a *App) familiesPage(w http.ResponseWriter, r *http.Request) {
@@ -358,7 +403,7 @@ func (a *App) createFamily(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, "/t/"+trip.Token+"/families", http.StatusSeeOther)
+	http.Redirect(w, r, localizedURL(r, "/t/"+trip.Token+"/families"), http.StatusSeeOther)
 }
 
 func (a *App) updateFamily(w http.ResponseWriter, r *http.Request) {
@@ -382,7 +427,7 @@ func (a *App) updateFamily(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, "/t/"+trip.Token+"/families", http.StatusSeeOther)
+	http.Redirect(w, r, localizedURL(r, "/t/"+trip.Token+"/families"), http.StatusSeeOther)
 }
 
 func (a *App) deleteFamily(w http.ResponseWriter, r *http.Request) {
@@ -399,7 +444,7 @@ func (a *App) deleteFamily(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, "/t/"+trip.Token+"/families", http.StatusSeeOther)
+	http.Redirect(w, r, localizedURL(r, "/t/"+trip.Token+"/families"), http.StatusSeeOther)
 }
 
 func (a *App) createPerson(w http.ResponseWriter, r *http.Request) {
@@ -416,7 +461,7 @@ func (a *App) createPerson(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, "/t/"+trip.Token+"/families", http.StatusSeeOther)
+	http.Redirect(w, r, localizedURL(r, "/t/"+trip.Token+"/families"), http.StatusSeeOther)
 }
 
 func (a *App) deletePerson(w http.ResponseWriter, r *http.Request) {
@@ -433,7 +478,7 @@ func (a *App) deletePerson(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, "/t/"+trip.Token+"/families", http.StatusSeeOther)
+	http.Redirect(w, r, localizedURL(r, "/t/"+trip.Token+"/families"), http.StatusSeeOther)
 }
 
 func (a *App) eventsPage(w http.ResponseWriter, r *http.Request) {
@@ -464,7 +509,7 @@ func (a *App) createEvent(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, fmt.Sprintf("/t/%s/events/%d", trip.Token, event.ID), http.StatusSeeOther)
+	http.Redirect(w, r, localizedURL(r, fmt.Sprintf("/t/%s/events/%d", trip.Token, event.ID)), http.StatusSeeOther)
 }
 
 func (a *App) eventPage(w http.ResponseWriter, r *http.Request) {
@@ -585,7 +630,7 @@ func (a *App) updateParticipation(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, fmt.Sprintf("/t/%s/events/%d", trip.Token, eventID), http.StatusSeeOther)
+	http.Redirect(w, r, localizedURL(r, fmt.Sprintf("/t/%s/events/%d", trip.Token, eventID)), http.StatusSeeOther)
 }
 
 func (a *App) deleteEvent(w http.ResponseWriter, r *http.Request) {
@@ -602,7 +647,7 @@ func (a *App) deleteEvent(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, "/t/"+trip.Token+"/events", http.StatusSeeOther)
+	http.Redirect(w, r, localizedURL(r, "/t/"+trip.Token+"/events"), http.StatusSeeOther)
 }
 
 func (a *App) billsPage(w http.ResponseWriter, r *http.Request) {
@@ -678,7 +723,7 @@ func (a *App) createBill(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, "/t/"+trip.Token+"/bills", http.StatusSeeOther)
+	http.Redirect(w, r, localizedURL(r, "/t/"+trip.Token+"/bills"), http.StatusSeeOther)
 }
 
 func (a *App) deleteBill(w http.ResponseWriter, r *http.Request) {
@@ -695,7 +740,7 @@ func (a *App) deleteBill(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, "/t/"+trip.Token+"/bills", http.StatusSeeOther)
+	http.Redirect(w, r, localizedURL(r, "/t/"+trip.Token+"/bills"), http.StatusSeeOther)
 }
 
 func (a *App) auditPage(w http.ResponseWriter, r *http.Request) {
@@ -738,7 +783,7 @@ func (a *App) restoreEntity(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, "/t/"+trip.Token+"/recovery", http.StatusSeeOther)
+	http.Redirect(w, r, localizedURL(r, "/t/"+trip.Token+"/recovery"), http.StatusSeeOther)
 }
 
 func (a *App) calculateBalances(trip store.Trip) ([]balanceView, []settlementView, error) {

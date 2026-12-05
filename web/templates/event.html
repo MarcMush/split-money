@@ -8,7 +8,7 @@
     <p class="eyebrow">{{.Event.Date}} - {{eventType .Language .Event.Type}}</p>
     <h1>{{.Event.Name}}</h1>
   </div>
-  <form method="post" action="/t/{{.Trip.Token}}/events/{{.Event.ID}}/delete" onsubmit="return confirm('{{t .Language "confirm.delete_event"}}')">
+  <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/events/{{.Event.ID}}/delete" onsubmit="return confirm('{{t .Language "confirm.delete_event"}}')">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <button class="danger" type="submit">{{t .Language "event.delete"}}</button>
   </form>
@@ -17,7 +17,7 @@
 <section class="card">
   <h2>{{t .Language "participation.title"}}</h2>
   <p>{{t .Language "participation.description"}} <strong>0.5</strong> {{t .Language "participation.allowed"}}</p>
-  <form method="post" action="/t/{{.Trip.Token}}/events/{{.Event.ID}}/participation">
+  <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/events/{{.Event.ID}}/participation">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     {{range .Families}}
       {{$family := .}}

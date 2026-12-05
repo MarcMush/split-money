@@ -1,6 +1,10 @@
 package i18n
 
-import "testing"
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
 
 func TestFrenchAndEnglishTranslations(t *testing.T) {
 	if got := T("fr", "ui.bills"); got != "Dépenses" {
@@ -25,5 +29,22 @@ func TestFrenchLocaleContainsEnglishKeys(t *testing.T) {
 		if _, ok := translations["fr"][key]; !ok {
 			t.Errorf("French locale is missing key %q", key)
 		}
+	}
+}
+
+func TestFromRequestUsesURLLanguagePrefix(t *testing.T) {
+	request := httptest.NewRequest("GET", "/fr/t/example/families", nil)
+	request.AddCookie(&http.Cookie{Name: cookieName, Value: "en"})
+	if got := FromRequest(request); got != "fr" {
+		t.Fatalf("FromRequest(/fr/t/example/families) = %q, want fr", got)
+	}
+}
+
+func TestSupportedLanguages(t *testing.T) {
+	if !Supported("en") || !Supported("fr") {
+		t.Fatal("English and French locales should be supported")
+	}
+	if Supported("de") {
+		t.Fatal("German should not be supported")
 	}
 }
