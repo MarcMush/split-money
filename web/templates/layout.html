@@ -23,13 +23,8 @@
   </header>
   {{end}}
   <nav class="language-switch" aria-label="{{t .Language "ui.language"}}">
-    {{if .Trip.Token}}
-      <a href="/en/t/{{.Trip.Token}}"{{if eq .Language "en"}} aria-current="page"{{end}}>{{t .Language "ui.english"}}</a>
-      <a href="/fr/t/{{.Trip.Token}}"{{if eq .Language "fr"}} aria-current="page"{{end}}>{{t .Language "ui.french"}}</a>
-    {{else}}
-      <a href="/en"{{if eq .Language "en"}} aria-current="page"{{end}}>{{t .Language "ui.english"}}</a>
-      <a href="/fr"{{if eq .Language "fr"}} aria-current="page"{{end}}>{{t .Language "ui.french"}}</a>
-    {{end}}
+    <a href="{{languageURL .CurrentPath "en"}}"{{if eq .Language "en"}} aria-current="page"{{end}}>{{t .Language "ui.english"}}</a>
+    <a href="{{languageURL .CurrentPath "fr"}}"{{if eq .Language "fr"}} aria-current="page"{{end}}>{{t .Language "ui.french"}}</a>
   </nav>
   <main>
     {{if eq .Page "home_content"}}

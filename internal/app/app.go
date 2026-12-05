@@ -27,6 +27,7 @@ type pageData struct {
 	CSRF           string
 	Page           string
 	Language       string
+	CurrentPath    string
 	Trip           store.Trip
 	Families       []store.Family
 	FamilyCards    []familyCard
@@ -75,6 +76,9 @@ type familyRow struct {
 func New(store *store.Store) (*App, error) {
 	funcMap := template.FuncMap{
 		"t": i18n.T,
+		"languageURL": func(path, language string) string {
+			return localizedPath(path, language)
+		},
 		"money": func(language, currency string, cents int64) string {
 			return formatCurrency(language, currency, cents)
 		},
@@ -271,6 +275,29 @@ func localizedURL(r *http.Request, suffix string) string {
 	return "/" + language + suffix
 }
 
+func localizedPath(path, language string) string {
+	language = i18n.Normalize(language)
+	path = strings.TrimSpace(path)
+	if path == "" {
+		path = "/"
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	path = strings.TrimSpace(strings.Trim(path, "/"))
+	if path == "" {
+		return "/" + language
+	}
+
+	segments := strings.Split(path, "/")
+	if len(segments) > 0 && i18n.Supported(segments[0]) {
+		segments = append([]string{language}, segments[1:]...)
+	} else {
+		segments = append([]string{language}, segments...)
+	}
+	return "/" + strings.Join(segments, "/")
+}
+
 func (a *App) csrfFor(r *http.Request) string {
 	cookie, err := r.Cookie("splitmoney_csrf")
 	if err != nil {
@@ -283,6 +310,7 @@ func (a *App) render(w http.ResponseWriter, r *http.Request, name string, data p
 	data.CSRF = a.csrfFor(r)
 	data.Page = strings.TrimSuffix(name, ".html") + "_content"
 	data.Language = i18n.FromRequest(r)
+	data.CurrentPath = r.URL.EscapedPath()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := a.templates.ExecuteTemplate(w, name, data); err != nil {
 		http.Error(w, i18n.T(data.Language, "error.template"), http.StatusInternalServerError)
