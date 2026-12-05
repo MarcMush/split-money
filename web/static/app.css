@@ -194,6 +194,52 @@ ul, ol { padding-left: 1.25rem; }
 .family-cards li:last-child { border-bottom: 0; }
 .family-cards small { display: block; color: #64748b; }
 
+.attendance-grid {
+  display: table;
+  width: 100%;
+  overflow-x: auto;
+}
+
+.attendance-head,
+.attendance-row {
+  display: table-row;
+}
+
+.attendance-head strong,
+.attendance-head span,
+.attendance-row strong,
+.attendance-row span,
+.attendance-row > label {
+  display: table-cell;
+  min-width: 74px;
+  border-bottom: 1px solid #e7ebf2;
+  padding: 0.45rem 0.35rem;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.attendance-head strong,
+.attendance-row strong,
+.attendance-row span:first-child {
+  position: sticky;
+  left: 0;
+  min-width: 130px;
+  background: #fff;
+  text-align: left;
+  z-index: 1;
+}
+
+.attendance-cell input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+}
+
+.attendance-cell input[type="number"] {
+  width: 64px;
+  margin-left: 0.25rem;
+  padding: 0.35rem;
+}
+
 .member-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(120px, 180px) auto;

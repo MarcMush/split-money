@@ -60,7 +60,7 @@ func TestFamilyTypesAndBillPayers(t *testing.T) {
 		t.Fatal("separate family members must not be household payers")
 	}
 
-	if err := store.UpdatePerson(trip.ID, alice.ID, "Alice Updated", 2500000); err != nil {
+	if err := store.UpdatePerson(trip.ID, alice.ID, "Alice Updated", 2500000, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	updatedAlice, err := store.GetPerson(trip.ID, alice.ID)
@@ -71,7 +71,7 @@ func TestFamilyTypesAndBillPayers(t *testing.T) {
 		t.Fatalf("updated Alice = %#v", updatedAlice)
 	}
 
-	if err := store.UpdateFamily(trip.ID, separate.ID, "Dupont renamed", 12); err != nil {
+	if err := store.UpdateFamily(trip.ID, separate.ID, "Dupont renamed", 12, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	unchanged, err := store.GetFamily(separate.ID)
@@ -80,5 +80,80 @@ func TestFamilyTypesAndBillPayers(t *testing.T) {
 	}
 	if unchanged.PaymentMode != "separate" || unchanged.MemberCount != 0 {
 		t.Fatalf("separate family changed unexpectedly: %#v", unchanged)
+	}
+}
+
+func TestDailyEventLinkAndDateDefaults(t *testing.T) {
+	store, err := Open(t.TempDir() + "/test.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	trip, err := store.CreateTrip("Date test", "2026-07-10", "2026-07-12", "EUR")
+	if err != nil {
+		t.Fatal(err)
+	}
+	separate, err := store.CreateFamilyWithMembers(
+		trip.ID,
+		"Dupont",
+		"separate",
+		0,
+		"2026-07-10",
+		"2026-07-12",
+		[]FamilyMember{{Name: "Alice", DefaultWeightMicro: 1000000}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	together, err := store.CreateFamilyWithMembers(
+		trip.ID,
+		"Leroy",
+		"together",
+		5,
+		"2026-07-10",
+		"2026-07-12",
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dayEvent, err := store.CreateEvent(trip.ID, "Monday", "2026-07-10", "day")
+	if err != nil {
+		t.Fatal(err)
+	}
+	meal, err := store.CreateEventWithParent(trip.ID, "Dinner", "2026-07-10", "meal", dayEvent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meal.ParentEventID != dayEvent.ID {
+		t.Fatalf("meal parent = %d, want %d", meal.ParentEventID, dayEvent.ID)
+	}
+
+	participations, err := store.ListParticipations(trip.ID, meal.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(participations) != 2 {
+		t.Fatalf("default participation count = %d, want 2", len(participations))
+	}
+
+	foundSeparate := false
+	foundTogether := false
+	for _, participation := range participations {
+		if participation.FamilyID == separate.ID {
+			foundSeparate = true
+		}
+		if participation.FamilyID == together.ID {
+			foundTogether = true
+		}
+	}
+	if !foundSeparate || !foundTogether {
+		t.Fatalf("default participations = %#v", participations)
+	}
+
+	if err := store.SetFamilyDateAttendance(trip.ID, together.ID, "2026-07-11", 3, nil); err != nil {
+		t.Fatal(err)
 	}
 }

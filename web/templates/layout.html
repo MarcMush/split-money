@@ -39,6 +39,8 @@
       {{template "family_edit_content" .}}
     {{else if eq .Page "events_content"}}
       {{template "events_content" .}}
+    {{else if eq .Page "event_new_content"}}
+      {{template "event_new_content" .}}
     {{else if eq .Page "event_content"}}
       {{template "event_content" .}}
     {{else if eq .Page "bills_content"}}

@@ -21,6 +21,12 @@
     <label>{{t .Language "families.name"}}
       <input name="name" value="{{.Family.Name}}" required>
     </label>
+    <label>{{t .Language "families.arrival_date"}}
+      <input name="arrival_date" type="date" value="{{.Family.ArrivalDate}}">
+    </label>
+    <label>{{t .Language "families.departure_date"}}
+      <input name="departure_date" type="date" value="{{.Family.DepartureDate}}">
+    </label>
     <p><strong>{{t .Language "families.payment_mode"}}:</strong> {{familyMode .Language .Family.PaymentMode}}</p>
 
     {{if eq .Family.PaymentMode "together"}}
@@ -30,6 +36,63 @@
     {{end}}
     <button type="submit">{{t .Language "common.save"}}</button>
   </form>
+</section>
+
+<section class="card">
+  <h2>{{t .Language "families.attendance"}}</h2>
+  {{if .AttendanceDates}}
+  <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/families/{{.Family.ID}}/attendance" data-family-attendance>
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="attendance-grid">
+      <div class="attendance-head">
+        <strong>{{.Family.Name}}</strong>
+        {{range .AttendanceDates}}
+        <span>{{.Date}}</span>
+        {{end}}
+      </div>
+      {{if eq .Family.PaymentMode "together"}}
+      <div class="attendance-row">
+        <strong>{{.Family.Name}}</strong>
+        {{range .AttendanceDates}}
+        <label class="attendance-cell">
+          <input type="checkbox" name="family_date_{{.Date}}" {{if .FamilyChecked}}checked{{end}} data-together-date="{{.Date}}">
+          <input type="number" name="family_count_{{.Date}}" min="1" max="1000" value="{{.TogetherCount}}" aria-label="{{.Date}}">
+        </label>
+        {{end}}
+      </div>
+      {{else}}
+      <div class="attendance-row">
+        <strong>{{t .Language "families.whole_family"}}</strong>
+        {{range .AttendanceDates}}
+        <label class="attendance-cell">
+          <input type="checkbox"
+                 {{if .FamilyChecked}}checked{{end}}
+                 data-family-date="{{.Date}}"
+                 {{if .FamilyMixed}}data-mixed="true"{{end}}>
+        </label>
+        {{end}}
+      </div>
+      {{range .People}}
+      {{$person := .}}
+      <div class="attendance-row">
+        <span>{{.Name}}</span>
+        {{range $.AttendanceDates}}
+        {{$attendance := .}}
+        <label class="attendance-cell">
+          {{range .PersonAttendance}}{{if eq .Person.ID $person.ID}}
+          <input type="checkbox" name="person_{{$person.ID}}_date_{{$attendance.Date}}" {{if .Checked}}checked{{end}} data-person-date="{{$attendance.Date}}" data-person-id="{{$person.ID}}">
+          {{end}}{{end}}
+        </label>
+        {{end}}
+      </div>
+      {{end}}
+      {{end}}
+    </div>
+    <button type="submit">{{t .Language "families.save_attendance"}}</button>
+  </form>
+  {{else}}
+  <p>{{t .Language "families.no_attendance_dates"}}</p>
+  {{end}}
 </section>
 
 {{if eq .Family.PaymentMode "separate"}}
@@ -43,6 +106,12 @@
     </label>
     <label>{{t $.Language "participation.weight"}}
       <input name="default_weight" inputmode="decimal" value="{{weight .DefaultWeightMicro}}">
+    </label>
+    <label>{{t $.Language "families.arrival_date"}}
+      <input name="arrival_date" type="date" value="{{.ArrivalDate}}">
+    </label>
+    <label>{{t $.Language "families.departure_date"}}
+      <input name="departure_date" type="date" value="{{.DepartureDate}}">
     </label>
     <button type="submit">{{t $.Language "common.save"}}</button>
   </form>
@@ -60,6 +129,12 @@
     </label>
     <label>{{t .Language "participation.weight"}}
       <input name="default_weight" inputmode="decimal" value="1">
+    </label>
+    <label>{{t .Language "families.arrival_date"}}
+      <input name="arrival_date" type="date" value="{{.Family.ArrivalDate}}">
+    </label>
+    <label>{{t .Language "families.departure_date"}}
+      <input name="departure_date" type="date" value="{{.Family.DepartureDate}}">
     </label>
     <button type="submit">{{t .Language "families.add_person"}}</button>
   </form>

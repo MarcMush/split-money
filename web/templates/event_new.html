@@ -1,0 +1,39 @@
+{{define "event_new.html"}}
+{{template "layout" .}}
+{{end}}
+
+{{define "event_new_content"}}
+<div class="page-heading">
+  <h1>{{if eq .EventKind "daily"}}{{t .Language "events.add_daily"}}{{else}}{{t .Language "events.add"}}{{end}}</h1>
+  <a href="/{{.Language}}/t/{{.Trip.Token}}/events">{{t .Language "common.cancel"}}</a>
+</div>
+
+<section class="card">
+  <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/events" class="form-grid">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    {{if eq .EventKind "daily"}}
+      <input type="hidden" name="event_type" value="daily">
+    {{else}}
+      <label>{{t .Language "events.type"}}
+        <select name="event_type">
+          <option value="meal">{{t .Language "event.meal"}}</option>
+          <option value="activity">{{t .Language "event.activity"}}</option>
+        </select>
+      </label>
+      <label>{{t .Language "events.parent_day"}}
+        <select name="parent_event_id">
+          <option value="0">{{t .Language "events.no_parent_day"}}</option>
+          {{range .DayEvents}}<option value="{{.ID}}">{{.Date}} - {{.Name}}</option>{{end}}
+        </select>
+      </label>
+    {{end}}
+    <label>{{t .Language "events.name"}}
+      <input name="name" required placeholder="{{t .Language "events.placeholder"}}">
+    </label>
+    <label>{{t .Language "events.date"}}
+      <input name="event_date" type="date" value="{{.Trip.StartDate}}" required>
+    </label>
+    <button type="submit">{{t .Language "events.add"}}</button>
+  </form>
+</section>
+{{end}}

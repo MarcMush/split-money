@@ -14,6 +14,12 @@
     <label>{{t .Language "families.name"}}
       <input name="name" required placeholder="Dupont">
     </label>
+    <label>{{t .Language "families.arrival_date"}}
+      <input name="arrival_date" type="date" value="{{.Trip.StartDate}}">
+    </label>
+    <label>{{t .Language "families.departure_date"}}
+      <input name="departure_date" type="date" value="{{.Trip.EndDate}}">
+    </label>
     <label class="check">
       <input type="checkbox" name="separate_members" checked data-separate-toggle>
       {{t .Language "families.separate_members"}}
