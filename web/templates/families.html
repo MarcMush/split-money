@@ -5,69 +5,29 @@
 {{define "families_content"}}
 <div class="page-heading">
   <h1>{{t .Language "families.title"}}</h1>
+  <a class="button" href="/{{.Language}}/t/{{.Trip.Token}}/families/new">{{t .Language "families.add"}}</a>
 </div>
 
+{{if .Families}}
 <section class="card">
-  <h2>{{t .Language "families.add"}}</h2>
-  <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/families" class="form-grid" data-family-form>
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <label>{{t .Language "families.name"}}<input name="name" required placeholder="Dupont"></label>
-    <label class="check">
-      <input type="checkbox" name="separate_members" checked data-separate-toggle>
-      {{t .Language "families.separate_members"}}
-    </label>
-    <label data-member-count hidden>
-      {{t .Language "families.member_count"}}
-      <input name="member_count" type="number" min="1" max="1000" value="1">
-    </label>
-    <button type="submit">{{t .Language "families.add"}}</button>
-  </form>
-</section>
-
-{{range .Families}}
-{{$family := .}}
-<section class="card">
-  <div class="card-heading">
-    <h2>{{$family.Name}}</h2>
-    <form method="post" action="/{{$.Language}}/t/{{$.Trip.Token}}/families/{{$family.ID}}/delete" onsubmit="return confirm('{{t $.Language "confirm.delete_family"}}')">
-      <input type="hidden" name="csrf" value="{{$.CSRF}}">
-      <button class="danger" type="submit">{{t $.Language "common.delete"}}</button>
-    </form>
-  </div>
-  <form method="post" action="/{{$.Language}}/t/{{$.Trip.Token}}/families/{{$family.ID}}/update" class="form-grid" data-family-form>
-    <input type="hidden" name="csrf" value="{{$.CSRF}}">
-    <label>{{t $.Language "families.name"}}<input name="name" value="{{$family.Name}}" required></label>
-    <label class="check">
-      <input type="checkbox" name="separate_members" {{if eq $family.PaymentMode "separate"}}checked{{end}} data-separate-toggle>
-      {{t $.Language "families.separate_members"}}
-    </label>
-    <label data-member-count {{if eq $family.PaymentMode "separate"}}hidden{{end}}>
-      {{t $.Language "families.member_count"}}
-      <input name="member_count" type="number" min="1" max="1000" value="{{if $family.MemberCount}}{{$family.MemberCount}}{{else}}1{{end}}">
-    </label>
-    <button type="submit">{{t $.Language "common.save"}}</button>
-  </form>
-
-  {{if eq $family.PaymentMode "separate"}}
-  <h3>{{t $.Language "families.people"}}</h3>
-  <ul class="entity-list">
-  {{range $.People}}{{if eq .FamilyID $family.ID}}
+  <ul class="family-cards">
+  {{range .Families}}
     <li>
-      <span>{{.Name}}</span>
-      <form method="post" action="/{{$.Language}}/t/{{$.Trip.Token}}/people/{{.ID}}/delete" onsubmit="return confirm('{{t $.Language "confirm.delete_person"}}')">
-        <input type="hidden" name="csrf" value="{{$.CSRF}}">
-        <button class="link danger" type="submit">{{t $.Language "common.delete"}}</button>
-      </form>
+      <div>
+        <strong>{{.Name}}</strong>
+        <small>
+          {{familyMode $.Language .PaymentMode}}
+          {{if eq .PaymentMode "together"}} - {{.MemberCount}} {{t $.Language "families.member_count"}}{{end}}
+        </small>
+      </div>
+      <a class="button" href="/{{$.Language}}/t/{{$.Trip.Token}}/families/{{.ID}}/edit">{{t $.Language "common.edit"}}</a>
     </li>
-  {{end}}{{end}}
-  </ul>
-  <form method="post" action="/{{$.Language}}/t/{{$.Trip.Token}}/people" class="inline-form">
-    <input type="hidden" name="csrf" value="{{$.CSRF}}">
-    <input type="hidden" name="family_id" value="{{$family.ID}}">
-    <label><span class="sr-only">{{t $.Language "families.person_name"}}</span><input name="name" required placeholder="{{t $.Language "families.person_name"}}"></label>
-    <button type="submit">{{t $.Language "families.add_person"}}</button>
-  </form>
   {{end}}
+  </ul>
+</section>
+{{else}}
+<section class="card">
+  <p>{{t .Language "families.empty"}}</p>
 </section>
 {{end}}
 {{end}}

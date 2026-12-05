@@ -38,12 +38,18 @@ type Family struct {
 }
 
 type Person struct {
-	ID               int64
-	TripID           int64
-	FamilyID         int64
-	Name             string
-	IsHouseholdPayer bool
-	DeletedAt        int64
+	ID                 int64
+	TripID             int64
+	FamilyID           int64
+	Name               string
+	IsHouseholdPayer   bool
+	DefaultWeightMicro int64
+	DeletedAt          int64
+}
+
+type FamilyMember struct {
+	Name               string
+	DefaultWeightMicro int64
 }
 
 type Event struct {
@@ -160,6 +166,7 @@ func (s *Store) migrate() error {
 			family_id INTEGER NOT NULL,
 			name TEXT NOT NULL,
 			is_household_payer INTEGER NOT NULL DEFAULT 0,
+			default_weight_micro INTEGER NOT NULL DEFAULT 1000000,
 			deleted_at INTEGER NOT NULL DEFAULT 0,
 			created_at INTEGER NOT NULL,
 			FOREIGN KEY(trip_id) REFERENCES trips(id) ON DELETE RESTRICT,
@@ -367,6 +374,10 @@ func (s *Store) getTripByID(tripID int64) (Trip, error) {
 }
 
 func (s *Store) CreateFamily(tripID int64, name, paymentMode string, memberCount int64) (Family, error) {
+	return s.CreateFamilyWithMembers(tripID, name, paymentMode, memberCount, nil)
+}
+
+func (s *Store) CreateFamilyWithMembers(tripID int64, name, paymentMode string, memberCount int64, members []FamilyMember) (Family, error) {
 	name = strings.TrimSpace(name)
 	paymentMode = strings.TrimSpace(paymentMode)
 	if name == "" {
@@ -403,7 +414,7 @@ func (s *Store) CreateFamily(tripID int64, name, paymentMode string, memberCount
 	var defaultPayerID int64
 	if paymentMode == "together" {
 		personResult, err := tx.Exec(
-			`INSERT INTO people(trip_id, family_id, name, is_household_payer, created_at) VALUES (?, ?, ?, 1, ?)`,
+			`INSERT INTO people(trip_id, family_id, name, is_household_payer, default_weight_micro, created_at) VALUES (?, ?, ?, 1, 1000000, ?)`,
 			tripID, familyID, name, nowUnix(),
 		)
 		if err != nil {
@@ -420,6 +431,36 @@ func (s *Store) CreateFamily(tripID int64, name, paymentMode string, memberCount
 			return Family{}, err
 		}
 	}
+	if paymentMode == "separate" {
+		for _, member := range members {
+			memberName := strings.TrimSpace(member.Name)
+			if memberName == "" {
+				continue
+			}
+			weight := member.DefaultWeightMicro
+			if weight <= 0 {
+				weight = 1000000
+			}
+			personResult, err := tx.Exec(
+				`INSERT INTO people(trip_id, family_id, name, is_household_payer, default_weight_micro, created_at) VALUES (?, ?, ?, 0, ?, ?)`,
+				tripID, familyID, memberName, weight, nowUnix(),
+			)
+			if err != nil {
+				tx.Rollback()
+				return Family{}, err
+			}
+			personID, err := personResult.LastInsertId()
+			if err != nil {
+				tx.Rollback()
+				return Family{}, err
+			}
+			person := Person{ID: personID, TripID: tripID, FamilyID: familyID, Name: memberName, DefaultWeightMicro: weight}
+			if err := s.auditTx(tx, tripID, "create", "person", personID, nil, person); err != nil {
+				tx.Rollback()
+				return Family{}, err
+			}
+		}
+	}
 
 	family := Family{ID: familyID, TripID: tripID, Name: name, PaymentMode: paymentMode, DefaultPayerID: defaultPayerID, MemberCount: memberCount}
 	if err := s.auditTx(tx, tripID, "create", "family", familyID, nil, family); err != nil {
@@ -427,7 +468,7 @@ func (s *Store) CreateFamily(tripID int64, name, paymentMode string, memberCount
 		return Family{}, err
 	}
 	if defaultPayerID != 0 {
-		person := Person{ID: defaultPayerID, TripID: tripID, FamilyID: familyID, Name: name, IsHouseholdPayer: true}
+		person := Person{ID: defaultPayerID, TripID: tripID, FamilyID: familyID, Name: name, IsHouseholdPayer: true, DefaultWeightMicro: 1000000}
 		if err := s.auditTx(tx, tripID, "create", "person", defaultPayerID, nil, person); err != nil {
 			tx.Rollback()
 			return Family{}, err
@@ -439,20 +480,16 @@ func (s *Store) CreateFamily(tripID int64, name, paymentMode string, memberCount
 	return family, nil
 }
 
-func (s *Store) UpdateFamily(tripID, familyID int64, name, paymentMode string, memberCount int64) error {
+func (s *Store) UpdateFamily(tripID, familyID int64, name string, memberCount int64) error {
 	before, err := s.GetFamily(familyID)
 	if err != nil {
 		return err
 	}
 	after := before
 	after.Name = strings.TrimSpace(name)
-	after.PaymentMode = paymentMode
 	after.MemberCount = memberCount
 	if after.Name == "" {
 		return errors.New("error.family_name_required")
-	}
-	if after.PaymentMode != "together" && after.PaymentMode != "separate" {
-		return errors.New("error.payment_mode_invalid")
 	}
 	if after.PaymentMode == "together" && (memberCount < 1 || memberCount > 1000) {
 		return errors.New("error.member_count_invalid")
@@ -469,7 +506,7 @@ func (s *Store) UpdateFamily(tripID, familyID int64, name, paymentMode string, m
 	if after.PaymentMode == "together" {
 		if before.DefaultPayerID == 0 {
 			personResult, err := tx.Exec(
-				`INSERT INTO people(trip_id, family_id, name, is_household_payer, created_at) VALUES (?, ?, ?, 1, ?)`,
+				`INSERT INTO people(trip_id, family_id, name, is_household_payer, default_weight_micro, created_at) VALUES (?, ?, ?, 1, 1000000, ?)`,
 				tripID, familyID, after.Name, nowUnix(),
 			)
 			if err != nil {
@@ -545,9 +582,16 @@ func (s *Store) ListFamilies(tripID int64) ([]Family, error) {
 }
 
 func (s *Store) CreatePerson(tripID, familyID int64, name string) (Person, error) {
+	return s.CreatePersonWithWeight(tripID, familyID, name, 1000000)
+}
+
+func (s *Store) CreatePersonWithWeight(tripID, familyID int64, name string, defaultWeightMicro int64) (Person, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return Person{}, errors.New("error.person_name_required")
+	}
+	if defaultWeightMicro <= 0 {
+		defaultWeightMicro = 1000000
 	}
 	family, err := s.GetFamily(familyID)
 	if err != nil {
@@ -561,8 +605,8 @@ func (s *Store) CreatePerson(tripID, familyID int64, name string) (Person, error
 		return Person{}, err
 	}
 	result, err := tx.Exec(
-		`INSERT INTO people(trip_id, family_id, name, created_at) VALUES (?, ?, ?, ?)`,
-		tripID, familyID, name, nowUnix(),
+		`INSERT INTO people(trip_id, family_id, name, default_weight_micro, created_at) VALUES (?, ?, ?, ?, ?)`,
+		tripID, familyID, name, defaultWeightMicro, nowUnix(),
 	)
 	if err != nil {
 		tx.Rollback()
@@ -573,7 +617,7 @@ func (s *Store) CreatePerson(tripID, familyID int64, name string) (Person, error
 		tx.Rollback()
 		return Person{}, err
 	}
-	person := Person{ID: id, TripID: tripID, FamilyID: familyID, Name: name}
+	person := Person{ID: id, TripID: tripID, FamilyID: familyID, Name: name, DefaultWeightMicro: defaultWeightMicro}
 	if err := s.auditTx(tx, tripID, "create", "person", id, nil, person); err != nil {
 		tx.Rollback()
 		return Person{}, err
@@ -584,9 +628,64 @@ func (s *Store) CreatePerson(tripID, familyID int64, name string) (Person, error
 	return person, nil
 }
 
+func (s *Store) GetPerson(tripID, personID int64) (Person, error) {
+	row := s.DB.QueryRow(
+		`SELECT id, trip_id, family_id, name, is_household_payer, default_weight_micro, deleted_at
+		 FROM people WHERE trip_id = ? AND id = ?`,
+		tripID, personID,
+	)
+	var person Person
+	var householdPayer int
+	err := row.Scan(
+		&person.ID,
+		&person.TripID,
+		&person.FamilyID,
+		&person.Name,
+		&householdPayer,
+		&person.DefaultWeightMicro,
+		&person.DeletedAt,
+	)
+	person.IsHouseholdPayer = householdPayer == 1
+	return person, err
+}
+
+func (s *Store) UpdatePerson(tripID, personID int64, name string, defaultWeightMicro int64) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return errors.New("error.person_name_required")
+	}
+	if defaultWeightMicro <= 0 {
+		defaultWeightMicro = 1000000
+	}
+	before, err := s.GetPerson(tripID, personID)
+	if err != nil {
+		return err
+	}
+	after := before
+	after.Name = name
+	after.DefaultWeightMicro = defaultWeightMicro
+
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(
+		`UPDATE people SET name = ?, default_weight_micro = ? WHERE id = ? AND trip_id = ?`,
+		name, defaultWeightMicro, personID, tripID,
+	); err != nil {
+		tx.Rollback()
+		return err
+	}
+	if err := s.auditTx(tx, tripID, "update", "person", personID, before, after); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
 func (s *Store) ListPeople(tripID int64) ([]Person, error) {
 	rows, err := s.DB.Query(
-		`SELECT id, trip_id, family_id, name, is_household_payer, deleted_at
+		`SELECT id, trip_id, family_id, name, is_household_payer, default_weight_micro, deleted_at
 		 FROM people WHERE trip_id = ? AND deleted_at = 0 ORDER BY name COLLATE NOCASE`,
 		tripID,
 	)
@@ -598,7 +697,7 @@ func (s *Store) ListPeople(tripID int64) ([]Person, error) {
 	for rows.Next() {
 		var person Person
 		var householdPayer int
-		if err := rows.Scan(&person.ID, &person.TripID, &person.FamilyID, &person.Name, &householdPayer, &person.DeletedAt); err != nil {
+		if err := rows.Scan(&person.ID, &person.TripID, &person.FamilyID, &person.Name, &householdPayer, &person.DefaultWeightMicro, &person.DeletedAt); err != nil {
 			return nil, err
 		}
 		person.IsHouseholdPayer = householdPayer == 1
@@ -609,7 +708,7 @@ func (s *Store) ListPeople(tripID int64) ([]Person, error) {
 
 func (s *Store) ListNamedPeople(tripID int64) ([]Person, error) {
 	rows, err := s.DB.Query(
-		`SELECT p.id, p.trip_id, p.family_id, p.name, p.is_household_payer, p.deleted_at
+		`SELECT p.id, p.trip_id, p.family_id, p.name, p.is_household_payer, p.default_weight_micro, p.deleted_at
 		 FROM people p
 		 JOIN families f ON f.id = p.family_id
 		 WHERE p.trip_id = ? AND p.deleted_at = 0
@@ -626,7 +725,7 @@ func (s *Store) ListNamedPeople(tripID int64) ([]Person, error) {
 	for rows.Next() {
 		var person Person
 		var householdPayer int
-		if err := rows.Scan(&person.ID, &person.TripID, &person.FamilyID, &person.Name, &householdPayer, &person.DeletedAt); err != nil {
+		if err := rows.Scan(&person.ID, &person.TripID, &person.FamilyID, &person.Name, &householdPayer, &person.DefaultWeightMicro, &person.DeletedAt); err != nil {
 			return nil, err
 		}
 		person.IsHouseholdPayer = householdPayer == 1
@@ -637,7 +736,7 @@ func (s *Store) ListNamedPeople(tripID int64) ([]Person, error) {
 
 func (s *Store) ListBillPayers(tripID int64) ([]Person, error) {
 	rows, err := s.DB.Query(
-		`SELECT p.id, p.trip_id, p.family_id, p.name, p.is_household_payer, p.deleted_at
+		`SELECT p.id, p.trip_id, p.family_id, p.name, p.is_household_payer, p.default_weight_micro, p.deleted_at
 		 FROM people p
 		 JOIN families f ON f.id = p.family_id
 		 WHERE p.trip_id = ? AND p.deleted_at = 0
@@ -655,7 +754,7 @@ func (s *Store) ListBillPayers(tripID int64) ([]Person, error) {
 	for rows.Next() {
 		var person Person
 		var householdPayer int
-		if err := rows.Scan(&person.ID, &person.TripID, &person.FamilyID, &person.Name, &householdPayer, &person.DeletedAt); err != nil {
+		if err := rows.Scan(&person.ID, &person.TripID, &person.FamilyID, &person.Name, &householdPayer, &person.DefaultWeightMicro, &person.DeletedAt); err != nil {
 			return nil, err
 		}
 		person.IsHouseholdPayer = householdPayer == 1
@@ -1061,12 +1160,12 @@ func (s *Store) entitySnapshot(entityType string, entityID int64) (any, error) {
 		return s.GetFamily(entityID)
 	case "person":
 		row := s.DB.QueryRow(
-			`SELECT id, trip_id, family_id, name, is_household_payer, deleted_at FROM people WHERE id = ?`,
+			`SELECT id, trip_id, family_id, name, is_household_payer, default_weight_micro, deleted_at FROM people WHERE id = ?`,
 			entityID,
 		)
 		var person Person
 		var householdPayer int
-		err := row.Scan(&person.ID, &person.TripID, &person.FamilyID, &person.Name, &householdPayer, &person.DeletedAt)
+		err := row.Scan(&person.ID, &person.TripID, &person.FamilyID, &person.Name, &householdPayer, &person.DefaultWeightMicro, &person.DeletedAt)
 		person.IsHouseholdPayer = householdPayer == 1
 		return person, err
 	case "event":

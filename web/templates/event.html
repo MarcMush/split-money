@@ -38,7 +38,7 @@
               <label class="check">
                 <input type="checkbox" name="person_selected_{{.ID}}" {{if index $.PersonWeights .ID}}checked{{end}}>
                 {{.Name}}
-                <input name="person_{{.ID}}" inputmode="decimal" type="text" value="{{if index $.PersonWeights .ID}}{{weight (index $.PersonWeights .ID)}}{{else}}1{{end}}" aria-label="{{.Name}}">
+                <input name="person_{{.ID}}" inputmode="decimal" type="text" value="{{if index $.PersonWeights .ID}}{{weight (index $.PersonWeights .ID)}}{{else}}{{weight .DefaultWeightMicro}}{{end}}" aria-label="{{.Name}}">
               </label>
             {{end}}{{end}}
           {{end}}

@@ -38,6 +38,10 @@
       {{template "dashboard_content" .}}
     {{else if eq .Page "families_content"}}
       {{template "families_content" .}}
+    {{else if eq .Page "family_new_content"}}
+      {{template "family_new_content" .}}
+    {{else if eq .Page "family_edit_content"}}
+      {{template "family_edit_content" .}}
     {{else if eq .Page "events_content"}}
       {{template "events_content" .}}
     {{else if eq .Page "event_content"}}

@@ -29,6 +29,7 @@ type pageData struct {
 	Language       string
 	Trip           store.Trip
 	Families       []store.Family
+	Family         store.Family
 	People         []store.Person
 	Events         []store.Event
 	Bills          []store.Bill
@@ -137,10 +138,13 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /{lang}/t/{token}", a.dashboard)
 	mux.HandleFunc("POST /{lang}/t/{token}/settings", a.updateTrip)
 	mux.HandleFunc("GET /{lang}/t/{token}/families", a.familiesPage)
+	mux.HandleFunc("GET /{lang}/t/{token}/families/new", a.familyNewPage)
+	mux.HandleFunc("GET /{lang}/t/{token}/families/{id}/edit", a.familyEditPage)
 	mux.HandleFunc("POST /{lang}/t/{token}/families", a.createFamily)
 	mux.HandleFunc("POST /{lang}/t/{token}/families/{id}/update", a.updateFamily)
 	mux.HandleFunc("POST /{lang}/t/{token}/families/{id}/delete", a.deleteFamily)
 	mux.HandleFunc("POST /{lang}/t/{token}/people", a.createPerson)
+	mux.HandleFunc("POST /{lang}/t/{token}/people/{id}/update", a.updatePerson)
 	mux.HandleFunc("POST /{lang}/t/{token}/people/{id}/delete", a.deletePerson)
 	mux.HandleFunc("GET /{lang}/t/{token}/events", a.eventsPage)
 	mux.HandleFunc("POST /{lang}/t/{token}/events", a.createEvent)
@@ -378,15 +382,50 @@ func (a *App) familiesPage(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
+	a.render(w, r, "families.html", pageData{
+		Trip:     trip,
+		Families: families,
+	})
+}
+
+func (a *App) familyNewPage(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	a.render(w, r, "family_new.html", pageData{Trip: trip})
+}
+
+func (a *App) familyEditPage(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	familyID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.notFound(w, r)
+		return
+	}
+	family, err := a.store.GetFamily(familyID)
+	if err != nil || family.TripID != trip.ID {
+		a.notFound(w, r)
+		return
+	}
 	people, err := a.store.ListNamedPeople(trip.ID)
 	if err != nil {
 		a.serverError(w, r, err)
 		return
 	}
-	a.render(w, r, "families.html", pageData{
-		Trip:     trip,
-		Families: families,
-		People:   people,
+	familyPeople := make([]store.Person, 0)
+	for _, person := range people {
+		if person.FamilyID == family.ID {
+			familyPeople = append(familyPeople, person)
+		}
+	}
+	a.render(w, r, "family_edit.html", pageData{
+		Trip:   trip,
+		Family: family,
+		People: familyPeople,
 	})
 }
 
@@ -395,11 +434,35 @@ func (a *App) createFamily(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	_, err := a.store.CreateFamily(
+	paymentMode := familyPaymentMode(r)
+	memberCount := familyMemberCount(r)
+	members := make([]store.FamilyMember, 0)
+	if paymentMode == "separate" {
+		names := r.PostForm["member_name"]
+		weights := r.PostForm["member_weight"]
+		for i, name := range names {
+			name = strings.TrimSpace(name)
+			if name == "" {
+				continue
+			}
+			rawWeight := "1"
+			if i < len(weights) {
+				rawWeight = weights[i]
+			}
+			weight, err := parseWeight(rawWeight)
+			if err != nil {
+				a.serverError(w, r, err)
+				return
+			}
+			members = append(members, store.FamilyMember{Name: name, DefaultWeightMicro: weight})
+		}
+	}
+	_, err := a.store.CreateFamilyWithMembers(
 		trip.ID,
 		r.FormValue("name"),
-		familyPaymentMode(r),
-		familyMemberCount(r),
+		paymentMode,
+		memberCount,
+		members,
 	)
 	if err != nil {
 		a.serverError(w, r, err)
@@ -422,7 +485,6 @@ func (a *App) updateFamily(w http.ResponseWriter, r *http.Request) {
 		trip.ID,
 		familyID,
 		r.FormValue("name"),
-		familyPaymentMode(r),
 		familyMemberCount(r),
 	); err != nil {
 		a.serverError(w, r, err)
@@ -458,11 +520,43 @@ func (a *App) createPerson(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, errors.New("error.invalid_family"))
 		return
 	}
-	if _, err := a.store.CreatePerson(trip.ID, familyID, r.FormValue("name")); err != nil {
+	defaultWeight, err := parseWeight(r.FormValue("default_weight"))
+	if err != nil {
 		a.serverError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, localizedURL(r, "/t/"+trip.Token+"/families"), http.StatusSeeOther)
+	if _, err := a.store.CreatePersonWithWeight(trip.ID, familyID, r.FormValue("name"), defaultWeight); err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, localizedURL(r, fmt.Sprintf("/t/%s/families/%d/edit", trip.Token, familyID)), http.StatusSeeOther)
+}
+
+func (a *App) updatePerson(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	personID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.notFound(w, r)
+		return
+	}
+	person, err := a.store.GetPerson(trip.ID, personID)
+	if err != nil {
+		a.notFound(w, r)
+		return
+	}
+	defaultWeight, err := parseWeight(r.FormValue("default_weight"))
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	if err := a.store.UpdatePerson(trip.ID, personID, r.FormValue("name"), defaultWeight); err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, localizedURL(r, fmt.Sprintf("/t/%s/families/%d/edit", trip.Token, person.FamilyID)), http.StatusSeeOther)
 }
 
 func (a *App) deletePerson(w http.ResponseWriter, r *http.Request) {
@@ -475,11 +569,16 @@ func (a *App) deletePerson(w http.ResponseWriter, r *http.Request) {
 		a.notFound(w, r)
 		return
 	}
+	person, err := a.store.GetPerson(trip.ID, personID)
+	if err != nil {
+		a.notFound(w, r)
+		return
+	}
 	if err := a.store.SoftDelete(trip.ID, "person", personID); err != nil {
 		a.serverError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, localizedURL(r, "/t/"+trip.Token+"/families"), http.StatusSeeOther)
+	http.Redirect(w, r, localizedURL(r, fmt.Sprintf("/t/%s/families/%d/edit", trip.Token, person.FamilyID)), http.StatusSeeOther)
 }
 
 func (a *App) eventsPage(w http.ResponseWriter, r *http.Request) {

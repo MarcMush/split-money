@@ -1,0 +1,46 @@
+{{define "family_new.html"}}
+{{template "layout" .}}
+{{end}}
+
+{{define "family_new_content"}}
+<div class="page-heading">
+  <h1>{{t .Language "families.add"}}</h1>
+  <a href="/{{.Language}}/t/{{.Trip.Token}}/families">{{t .Language "common.cancel"}}</a>
+</div>
+
+<section class="card">
+  <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/families" data-family-form>
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>{{t .Language "families.name"}}
+      <input name="name" required placeholder="Dupont">
+    </label>
+    <label class="check">
+      <input type="checkbox" name="separate_members" checked data-separate-toggle>
+      {{t .Language "families.separate_members"}}
+    </label>
+
+    <div data-member-count hidden>
+      <label>{{t .Language "families.member_count"}}
+        <input name="member_count" type="number" min="1" max="1000" value="1">
+      </label>
+    </div>
+
+    <div data-member-roster data-remove-member-label="{{t .Language "common.remove"}}">
+      <h2>{{t .Language "families.people"}}</h2>
+      <div data-member-rows>
+        <div class="member-row" data-member-row>
+          <label>{{t .Language "families.person_name"}}
+            <input name="member_name" required>
+          </label>
+          <label>{{t .Language "participation.weight"}}
+            <input name="member_weight" inputmode="decimal" value="1">
+          </label>
+        </div>
+      </div>
+      <button type="button" class="secondary" data-add-member>{{t .Language "families.add_person"}}</button>
+    </div>
+
+    <button type="submit">{{t .Language "families.add"}}</button>
+  </form>
+</section>
+{{end}}

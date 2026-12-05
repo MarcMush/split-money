@@ -59,4 +59,26 @@ func TestFamilyTypesAndBillPayers(t *testing.T) {
 	if alice.IsHouseholdPayer || bob.IsHouseholdPayer {
 		t.Fatal("separate family members must not be household payers")
 	}
+
+	if err := store.UpdatePerson(trip.ID, alice.ID, "Alice Updated", 2500000); err != nil {
+		t.Fatal(err)
+	}
+	updatedAlice, err := store.GetPerson(trip.ID, alice.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updatedAlice.Name != "Alice Updated" || updatedAlice.DefaultWeightMicro != 2500000 {
+		t.Fatalf("updated Alice = %#v", updatedAlice)
+	}
+
+	if err := store.UpdateFamily(trip.ID, separate.ID, "Dupont renamed", 12); err != nil {
+		t.Fatal(err)
+	}
+	unchanged, err := store.GetFamily(separate.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unchanged.PaymentMode != "separate" || unchanged.MemberCount != 0 {
+		t.Fatalf("separate family changed unexpectedly: %#v", unchanged)
+	}
 }
