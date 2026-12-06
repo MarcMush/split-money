@@ -48,3 +48,11 @@ func TestSupportedLanguages(t *testing.T) {
 		t.Fatal("German should not be supported")
 	}
 }
+
+func TestFromRequestFindsSupportedAcceptLanguage(t *testing.T) {
+	request := httptest.NewRequest("GET", "/", nil)
+	request.Header.Set("Accept-Language", "de-DE, fr-CA;q=0.9, en;q=0.8")
+	if got := FromRequest(request); got != "fr" {
+		t.Fatalf("FromRequest with unsupported first language = %q, want fr", got)
+	}
+}

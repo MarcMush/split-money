@@ -16,7 +16,6 @@
 
 <section class="card">
   <h2>{{t .Language "participation.title"}}</h2>
-  <p>{{t .Language "participation.description"}} <strong>0.5</strong> {{t .Language "participation.allowed"}}</p>
   <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/events/{{.Event.ID}}/participation">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     {{range .Families}}
@@ -24,21 +23,24 @@
       <fieldset data-family-participation>
         <legend>
           <label class="check">
-            <input type="checkbox" name="family_{{$family.ID}}" data-family-toggle {{if index $.FamilyChecked $family.ID}}checked{{end}}>
+            <input type="checkbox" name="family_{{$family.ID}}" data-family-toggle
+              {{if index $.FamilyChecked $family.ID}}checked{{end}}
+              {{if index $.FamilyMixed $family.ID}}data-mixed="true"{{end}}>
             {{$family.Name}}
           </label>
         </legend>
-        <div data-family-details {{if not (index $.FamilyChecked $family.ID)}}hidden{{end}}>
+        {{$familyActive := index $.FamilyChecked $family.ID}}
+        <div data-family-details {{if not $familyActive}}hidden{{end}}>
           {{if eq $family.PaymentMode "together"}}
             <label>{{t $.Language "participation.member_count"}}
-              <input name="family_count_{{$family.ID}}" type="number" min="1" max="1000" value="{{if index $.FamilyWeights $family.ID}}{{weight (index $.FamilyWeights $family.ID)}}{{else}}{{$family.MemberCount}}{{end}}">
+              <input name="family_count_{{$family.ID}}" type="number" min="1" max="1000" value="{{if index $.FamilyWeights $family.ID}}{{weight (index $.FamilyWeights $family.ID)}}{{else}}{{$family.MemberCount}}{{end}}" {{if not $familyActive}}disabled{{end}}>
             </label>
           {{else}}
             {{range $.People}}{{if eq .FamilyID $family.ID}}
               <label class="check">
-                <input type="checkbox" name="person_selected_{{.ID}}" {{if index $.PersonWeights .ID}}checked{{end}}>
+                <input type="checkbox" name="person_selected_{{.ID}}" {{if index $.PersonWeights .ID}}checked{{end}} {{if not $familyActive}}disabled{{end}}>
                 {{.Name}}
-                <input name="person_{{.ID}}" inputmode="decimal" type="text" value="{{if index $.PersonWeights .ID}}{{weight (index $.PersonWeights .ID)}}{{else}}{{weight .DefaultWeightMicro}}{{end}}" aria-label="{{.Name}}">
+                <input name="person_{{.ID}}" inputmode="decimal" type="text" value="{{if index $.PersonWeights .ID}}{{weight (index $.PersonWeights .ID)}}{{else}}{{weight .DefaultWeightMicro}}{{end}}" aria-label="{{.Name}}" {{if not $familyActive}}disabled{{end}}>
               </label>
             {{end}}{{end}}
           {{end}}

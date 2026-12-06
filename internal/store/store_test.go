@@ -164,6 +164,23 @@ func TestDailyEventLinkAndDateDefaults(t *testing.T) {
 	if err := store.SetFamilyDateAttendance(trip.ID, together.ID, "2026-07-11", 3, nil); err != nil {
 		t.Fatal(err)
 	}
+	laterMeal, err := store.CreateEvent(trip.ID, "Late dinner", "2026-07-11", "meal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	participations, err = store.ListParticipations(trip.ID, laterMeal.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundCustomCount := false
+	for _, participation := range participations {
+		if participation.FamilyID == together.ID && participation.WeightMicro == 3000000 {
+			foundCustomCount = true
+		}
+	}
+	if !foundCustomCount {
+		t.Fatalf("future event did not use attendance default: %#v", participations)
+	}
 }
 
 func TestDailyEventsRequireTripDates(t *testing.T) {

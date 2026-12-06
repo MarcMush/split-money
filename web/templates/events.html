@@ -15,7 +15,7 @@
 {{range .DayGroups}}
 <section class="card event-day">
   <div class="card-heading">
-    <h2>{{if .Day.ID}}<a href="/{{$.Language}}/t/{{$.Trip.Token}}/events/{{.Day.ID}}">{{.Day.Name}}</a>{{else}}{{.Day.Date}}{{end}}</h2>
+    <h2>{{.Date}}</h2>
   </div>
   {{if .Events}}
   <ul class="event-list">

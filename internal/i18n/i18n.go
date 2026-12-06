@@ -51,14 +51,6 @@ func Supported(language string) bool {
 	return ok
 }
 
-func Languages() []string {
-	languages := make([]string, 0, len(translations))
-	for language := range translations {
-		languages = append(languages, language)
-	}
-	return languages
-}
-
 func FromRequest(r *http.Request) string {
 	pathLanguage := strings.TrimPrefix(r.URL.Path, "/")
 	if separator := strings.IndexByte(pathLanguage, '/'); separator >= 0 {
@@ -67,15 +59,17 @@ func FromRequest(r *http.Request) string {
 	if pathLanguage != "" && Supported(pathLanguage) {
 		return Normalize(pathLanguage)
 	}
-	if requested := r.URL.Query().Get("lang"); requested != "" {
-		return Normalize(requested)
+	if requested := r.URL.Query().Get("lang"); requested != "" && Supported(requested) {
+		return requested
 	}
-	if cookie, err := r.Cookie(cookieName); err == nil && cookie.Value != "" {
-		return Normalize(cookie.Value)
+	if cookie, err := r.Cookie(cookieName); err == nil && Supported(cookie.Value) {
+		return cookie.Value
 	}
 	for _, value := range strings.Split(r.Header.Get("Accept-Language"), ",") {
-		if language := strings.TrimSpace(strings.SplitN(value, ";", 2)[0]); language != "" {
-			return Normalize(language)
+		language := strings.ToLower(strings.TrimSpace(strings.SplitN(value, ";", 2)[0]))
+		language = strings.SplitN(language, "-", 2)[0]
+		if Supported(language) {
+			return language
 		}
 	}
 	return "en"

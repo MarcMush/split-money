@@ -58,17 +58,49 @@ document.addEventListener("change", (event) => {
 
   const familyToggle = event.target.closest("[data-family-toggle]");
   if (familyToggle) {
-    const details = familyToggle
-      .closest("[data-family-participation]")
-      .querySelector("[data-family-details]");
+    const participation = familyToggle.closest("[data-family-participation]");
+    const details = participation.querySelector("[data-family-details]");
     if (details) {
       details.hidden = !familyToggle.checked;
+      details.querySelectorAll("input").forEach((input) => {
+        input.disabled = !familyToggle.checked;
+      });
     }
+    familyToggle.indeterminate = false;
+    if (familyToggle.checked) {
+      participation
+        .querySelectorAll("input[name^='person_selected_']")
+        .forEach((input) => {
+          input.checked = true;
+        });
+    } else {
+      participation
+        .querySelectorAll("input[name^='person_selected_']")
+        .forEach((input) => {
+          input.checked = false;
+        });
+    }
+  }
+
+  const personToggle = event.target.closest("input[name^='person_selected_']");
+  if (personToggle) {
+    const participation = personToggle.closest("[data-family-participation]");
+    const familyCheckbox = participation.querySelector("[data-family-toggle]");
+    const personCheckboxes = Array.from(
+        participation.querySelectorAll("input[name^='person_selected_']")
+    );
+    const checkedCount = personCheckboxes.filter((checkbox) => checkbox.checked).length;
+    familyCheckbox.checked = checkedCount > 0;
+    familyCheckbox.indeterminate =
+        checkedCount > 0 && checkedCount < personCheckboxes.length;
   }
 });
 
 document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll("[data-mixed='true'][data-family-date]").forEach((checkbox) => {
+    checkbox.indeterminate = true;
+  });
+  document.querySelectorAll("[data-mixed='true'][data-family-toggle]").forEach((checkbox) => {
     checkbox.indeterminate = true;
   });
   document.querySelectorAll("[data-together-date]").forEach((checkbox) => {

@@ -76,6 +76,15 @@ type Participation struct {
 	DeletedAt   int64
 }
 
+type AttendanceDefault struct {
+	TripID      int64
+	FamilyID    int64
+	PersonID    int64
+	Date        string
+	Selected    bool
+	WeightMicro int64
+}
+
 type Bill struct {
 	ID            int64
 	TripID        int64
@@ -109,6 +118,72 @@ type DeletedEntity struct {
 	EntityID   int64
 	Name       string
 	DeletedAt  int64
+}
+
+type rowScanner interface {
+	Scan(...any) error
+}
+
+func scanFamily(scanner rowScanner) (Family, error) {
+	var family Family
+	err := scanner.Scan(
+		&family.ID,
+		&family.TripID,
+		&family.Name,
+		&family.PaymentMode,
+		&family.DefaultPayerID,
+		&family.MemberCount,
+		&family.ArrivalDate,
+		&family.DepartureDate,
+		&family.DeletedAt,
+	)
+	return family, err
+}
+
+func scanPerson(scanner rowScanner) (Person, error) {
+	var person Person
+	var householdPayer int
+	err := scanner.Scan(
+		&person.ID,
+		&person.TripID,
+		&person.FamilyID,
+		&person.Name,
+		&householdPayer,
+		&person.DefaultWeightMicro,
+		&person.ArrivalDate,
+		&person.DepartureDate,
+		&person.DeletedAt,
+	)
+	person.IsHouseholdPayer = householdPayer == 1
+	return person, err
+}
+
+func scanEvent(scanner rowScanner) (Event, error) {
+	var event Event
+	err := scanner.Scan(
+		&event.ID,
+		&event.TripID,
+		&event.Name,
+		&event.Date,
+		&event.Type,
+		&event.SeriesID,
+		&event.DeletedAt,
+	)
+	return event, err
+}
+
+func scanParticipation(scanner rowScanner) (Participation, error) {
+	var participation Participation
+	err := scanner.Scan(
+		&participation.ID,
+		&participation.TripID,
+		&participation.EventID,
+		&participation.FamilyID,
+		&participation.PersonID,
+		&participation.WeightMicro,
+		&participation.DeletedAt,
+	)
+	return participation, err
 }
 
 func Open(path string) (*Store, error) {
@@ -205,6 +280,17 @@ func (s *Store) initializeSchema() error {
 			FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE RESTRICT,
 			FOREIGN KEY(family_id) REFERENCES families(id) ON DELETE RESTRICT,
 			FOREIGN KEY(person_id) REFERENCES people(id) ON DELETE RESTRICT
+		)`,
+		`CREATE TABLE IF NOT EXISTS attendance_defaults (
+			trip_id INTEGER NOT NULL,
+			family_id INTEGER NOT NULL,
+			person_id INTEGER NOT NULL DEFAULT 0,
+			event_date TEXT NOT NULL,
+			selected INTEGER NOT NULL CHECK(selected IN (0, 1)),
+			weight_micro INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY(trip_id, family_id, person_id, event_date),
+			FOREIGN KEY(trip_id) REFERENCES trips(id) ON DELETE RESTRICT,
+			FOREIGN KEY(family_id) REFERENCES families(id) ON DELETE RESTRICT
 		)`,
 		`CREATE TABLE IF NOT EXISTS bills (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -473,7 +559,11 @@ func (s *Store) CreateFamilyWithMembers(tripID int64, name, paymentMode string, 
 		}
 	}
 
-	family := Family{ID: familyID, TripID: tripID, Name: name, PaymentMode: paymentMode, DefaultPayerID: defaultPayerID, MemberCount: memberCount}
+	family := Family{
+		ID: familyID, TripID: tripID, Name: name, PaymentMode: paymentMode,
+		DefaultPayerID: defaultPayerID, MemberCount: memberCount,
+		ArrivalDate: strings.TrimSpace(arrivalDate), DepartureDate: strings.TrimSpace(departureDate),
+	}
 	if err := s.auditTx(tx, tripID, "create", "family", familyID, nil, family); err != nil {
 		tx.Rollback()
 		return Family{}, err
@@ -572,19 +662,7 @@ func (s *Store) GetFamily(familyID int64) (Family, error) {
 		 FROM families WHERE id = ?`,
 		familyID,
 	)
-	var family Family
-	err := row.Scan(
-		&family.ID,
-		&family.TripID,
-		&family.Name,
-		&family.PaymentMode,
-		&family.DefaultPayerID,
-		&family.MemberCount,
-		&family.ArrivalDate,
-		&family.DepartureDate,
-		&family.DeletedAt,
-	)
-	return family, err
+	return scanFamily(row)
 }
 
 func (s *Store) ListFamilies(tripID int64) ([]Family, error) {
@@ -600,18 +678,8 @@ func (s *Store) ListFamilies(tripID int64) ([]Family, error) {
 	defer rows.Close()
 	families := make([]Family, 0)
 	for rows.Next() {
-		var family Family
-		if err := rows.Scan(
-			&family.ID,
-			&family.TripID,
-			&family.Name,
-			&family.PaymentMode,
-			&family.DefaultPayerID,
-			&family.MemberCount,
-			&family.ArrivalDate,
-			&family.DepartureDate,
-			&family.DeletedAt,
-		); err != nil {
+		family, err := scanFamily(rows)
+		if err != nil {
 			return nil, err
 		}
 		families = append(families, family)
@@ -661,7 +729,11 @@ func (s *Store) CreatePersonWithAttendance(tripID, familyID int64, name string, 
 		tx.Rollback()
 		return Person{}, err
 	}
-	person := Person{ID: id, TripID: tripID, FamilyID: familyID, Name: name, DefaultWeightMicro: defaultWeightMicro}
+	person := Person{
+		ID: id, TripID: tripID, FamilyID: familyID, Name: name,
+		DefaultWeightMicro: defaultWeightMicro,
+		ArrivalDate:        strings.TrimSpace(arrivalDate), DepartureDate: strings.TrimSpace(departureDate),
+	}
 	if err := s.auditTx(tx, tripID, "create", "person", id, nil, person); err != nil {
 		tx.Rollback()
 		return Person{}, err
@@ -679,21 +751,7 @@ func (s *Store) GetPerson(tripID, personID int64) (Person, error) {
 		 FROM people WHERE trip_id = ? AND id = ?`,
 		tripID, personID,
 	)
-	var person Person
-	var householdPayer int
-	err := row.Scan(
-		&person.ID,
-		&person.TripID,
-		&person.FamilyID,
-		&person.Name,
-		&householdPayer,
-		&person.DefaultWeightMicro,
-		&person.ArrivalDate,
-		&person.DepartureDate,
-		&person.DeletedAt,
-	)
-	person.IsHouseholdPayer = householdPayer == 1
-	return person, err
+	return scanPerson(row)
 }
 
 func (s *Store) UpdatePerson(tripID, personID int64, name string, defaultWeightMicro int64, arrivalDate, departureDate string) error {
@@ -746,22 +804,10 @@ func (s *Store) ListPeople(tripID int64) ([]Person, error) {
 	defer rows.Close()
 	people := make([]Person, 0)
 	for rows.Next() {
-		var person Person
-		var householdPayer int
-		if err := rows.Scan(
-			&person.ID,
-			&person.TripID,
-			&person.FamilyID,
-			&person.Name,
-			&householdPayer,
-			&person.DefaultWeightMicro,
-			&person.ArrivalDate,
-			&person.DepartureDate,
-			&person.DeletedAt,
-		); err != nil {
+		person, err := scanPerson(rows)
+		if err != nil {
 			return nil, err
 		}
-		person.IsHouseholdPayer = householdPayer == 1
 		people = append(people, person)
 	}
 	return people, rows.Err()
@@ -785,22 +831,10 @@ func (s *Store) ListNamedPeople(tripID int64) ([]Person, error) {
 	defer rows.Close()
 	people := make([]Person, 0)
 	for rows.Next() {
-		var person Person
-		var householdPayer int
-		if err := rows.Scan(
-			&person.ID,
-			&person.TripID,
-			&person.FamilyID,
-			&person.Name,
-			&householdPayer,
-			&person.DefaultWeightMicro,
-			&person.ArrivalDate,
-			&person.DepartureDate,
-			&person.DeletedAt,
-		); err != nil {
+		person, err := scanPerson(rows)
+		if err != nil {
 			return nil, err
 		}
-		person.IsHouseholdPayer = householdPayer == 1
 		people = append(people, person)
 	}
 	return people, rows.Err()
@@ -825,22 +859,10 @@ func (s *Store) ListBillPayers(tripID int64) ([]Person, error) {
 	defer rows.Close()
 	people := make([]Person, 0)
 	for rows.Next() {
-		var person Person
-		var householdPayer int
-		if err := rows.Scan(
-			&person.ID,
-			&person.TripID,
-			&person.FamilyID,
-			&person.Name,
-			&householdPayer,
-			&person.DefaultWeightMicro,
-			&person.ArrivalDate,
-			&person.DepartureDate,
-			&person.DeletedAt,
-		); err != nil {
+		person, err := scanPerson(rows)
+		if err != nil {
 			return nil, err
 		}
-		person.IsHouseholdPayer = householdPayer == 1
 		people = append(people, person)
 	}
 	return people, rows.Err()
@@ -942,13 +964,43 @@ func (s *Store) createEventInSeriesTx(tx *sql.Tx, tripID int64, name, date, even
 }
 
 func datePresent(date, arrival, departure string) bool {
-	if date == "" || arrival == "" || departure == "" {
+	if date == "" || (arrival == "" && departure == "") {
 		return false
 	}
-	return arrival <= date && date <= departure
+	return (arrival == "" || arrival <= date) && (departure == "" || date <= departure)
 }
 
 func (s *Store) addDefaultParticipationsTx(tx *sql.Tx, tripID, eventID int64, date string) error {
+	defaultRows, err := tx.Query(
+		`SELECT family_id, person_id, selected, weight_micro
+		 FROM attendance_defaults
+		 WHERE trip_id = ? AND event_date = ?`,
+		tripID, date,
+	)
+	if err != nil {
+		return err
+	}
+	type attendanceValue struct {
+		selected bool
+		weight   int64
+	}
+	defaults := make(map[[2]int64]attendanceValue)
+	for defaultRows.Next() {
+		var familyID, personID, selected, weight int64
+		if err := defaultRows.Scan(&familyID, &personID, &selected, &weight); err != nil {
+			defaultRows.Close()
+			return err
+		}
+		defaults[[2]int64{familyID, personID}] = attendanceValue{
+			selected: selected == 1,
+			weight:   weight,
+		}
+	}
+	defaultRows.Close()
+	if err := defaultRows.Err(); err != nil {
+		return err
+	}
+
 	familyRows, err := tx.Query(
 		`SELECT id, trip_id, name, payment_mode, COALESCE(default_payer_id, 0),
 		        member_count, arrival_date, departure_date, deleted_at
@@ -959,34 +1011,14 @@ func (s *Store) addDefaultParticipationsTx(tx *sql.Tx, tripID, eventID int64, da
 	if err != nil {
 		return err
 	}
-	type familyState struct {
-		id            int64
-		paymentMode   string
-		memberCount   int64
-		arrivalDate   string
-		departureDate string
-	}
-	families := make([]familyState, 0)
+	families := make([]Family, 0)
 	for familyRows.Next() {
-		var family Family
-		if err := familyRows.Scan(
-			&family.ID,
-			&family.TripID,
-			&family.Name,
-			&family.PaymentMode,
-			&family.DefaultPayerID,
-			&family.MemberCount,
-			&family.ArrivalDate,
-			&family.DepartureDate,
-			&family.DeletedAt,
-		); err != nil {
+		family, err := scanFamily(familyRows)
+		if err != nil {
 			familyRows.Close()
 			return err
 		}
-		families = append(families, familyState{
-			id: family.ID, paymentMode: family.PaymentMode, memberCount: family.MemberCount,
-			arrivalDate: family.ArrivalDate, departureDate: family.DepartureDate,
-		})
+		families = append(families, family)
 	}
 	familyRows.Close()
 	if err := familyRows.Err(); err != nil {
@@ -994,12 +1026,19 @@ func (s *Store) addDefaultParticipationsTx(tx *sql.Tx, tripID, eventID int64, da
 	}
 
 	for _, family := range families {
-		if family.paymentMode == "together" {
-			if datePresent(date, family.arrivalDate, family.departureDate) {
+		if family.PaymentMode == "together" {
+			value, overridden := defaults[[2]int64{family.ID, 0}]
+			weight := family.MemberCount * 1000000
+			present := datePresent(date, family.ArrivalDate, family.DepartureDate)
+			if overridden {
+				present = value.selected
+				weight = value.weight
+			}
+			if present {
 				if _, err := tx.Exec(
 					`INSERT INTO participations(trip_id, event_id, family_id, person_id, weight_micro, created_at)
 					 VALUES (?, ?, ?, NULL, ?, ?)`,
-					tripID, eventID, family.id, family.memberCount*1000000, nowUnix(),
+					tripID, eventID, family.ID, weight, nowUnix(),
 				); err != nil {
 					return err
 				}
@@ -1012,37 +1051,31 @@ func (s *Store) addDefaultParticipationsTx(tx *sql.Tx, tripID, eventID int64, da
 			        arrival_date, departure_date, deleted_at
 			 FROM people
 			 WHERE trip_id = ? AND family_id = ? AND deleted_at = 0`,
-			tripID, family.id,
+			tripID, family.ID,
 		)
 		if err != nil {
 			return err
 		}
 		for personRows.Next() {
-			var person Person
-			var householdPayer int
-			if err := personRows.Scan(
-				&person.ID,
-				&person.TripID,
-				&person.FamilyID,
-				&person.Name,
-				&householdPayer,
-				&person.DefaultWeightMicro,
-				&person.ArrivalDate,
-				&person.DepartureDate,
-				&person.DeletedAt,
-			); err != nil {
+			person, err := scanPerson(personRows)
+			if err != nil {
 				personRows.Close()
 				return err
 			}
 			personPresent := datePresent(date, person.ArrivalDate, person.DepartureDate)
 			if person.ArrivalDate == "" && person.DepartureDate == "" {
-				personPresent = datePresent(date, family.arrivalDate, family.departureDate)
+				personPresent = datePresent(date, family.ArrivalDate, family.DepartureDate)
+			}
+			weight := person.DefaultWeightMicro
+			if value, overridden := defaults[[2]int64{family.ID, person.ID}]; overridden {
+				personPresent = value.selected
+				weight = value.weight
 			}
 			if personPresent {
 				if _, err := tx.Exec(
 					`INSERT INTO participations(trip_id, event_id, family_id, person_id, weight_micro, created_at)
 					 VALUES (?, ?, ?, ?, ?, ?)`,
-					tripID, eventID, family.id, person.ID, person.DefaultWeightMicro, nowUnix(),
+					tripID, eventID, family.ID, person.ID, weight, nowUnix(),
 				); err != nil {
 					personRows.Close()
 					return err
@@ -1069,16 +1102,8 @@ func (s *Store) ListEvents(tripID int64) ([]Event, error) {
 	defer rows.Close()
 	events := make([]Event, 0)
 	for rows.Next() {
-		var event Event
-		if err := rows.Scan(
-			&event.ID,
-			&event.TripID,
-			&event.Name,
-			&event.Date,
-			&event.Type,
-			&event.SeriesID,
-			&event.DeletedAt,
-		); err != nil {
+		event, err := scanEvent(rows)
+		if err != nil {
 			return nil, err
 		}
 		events = append(events, event)
@@ -1092,17 +1117,7 @@ func (s *Store) GetEvent(tripID, eventID int64) (Event, error) {
 		 FROM events WHERE trip_id = ? AND id = ?`,
 		tripID, eventID,
 	)
-	var event Event
-	err := row.Scan(
-		&event.ID,
-		&event.TripID,
-		&event.Name,
-		&event.Date,
-		&event.Type,
-		&event.SeriesID,
-		&event.DeletedAt,
-	)
-	return event, err
+	return scanEvent(row)
 }
 
 func (s *Store) SetFamilyDateAttendance(tripID, familyID int64, date string, togetherCount int64, personIDs []int64) error {
@@ -1112,6 +1127,12 @@ func (s *Store) SetFamilyDateAttendance(tripID, familyID int64, date string, tog
 	}
 	if family.TripID != tripID {
 		return errors.New("error.invalid_family")
+	}
+	if _, err := time.Parse("2006-01-02", date); err != nil {
+		return errors.New("error.invalid_date")
+	}
+	if togetherCount < 0 || togetherCount > 1000 {
+		return errors.New("error.member_count_invalid")
 	}
 
 	eventRows, err := s.DB.Query(
@@ -1139,8 +1160,12 @@ func (s *Store) SetFamilyDateAttendance(tripID, familyID int64, date string, tog
 		return err
 	}
 	personWeights := make(map[int64]int64)
+	familyPeople := make([]Person, 0)
 	for _, person := range people {
-		personWeights[person.ID] = person.DefaultWeightMicro
+		if person.FamilyID == familyID {
+			personWeights[person.ID] = person.DefaultWeightMicro
+			familyPeople = append(familyPeople, person)
+		}
 	}
 
 	tx, err := s.DB.Begin()
@@ -1150,6 +1175,31 @@ func (s *Store) SetFamilyDateAttendance(tripID, familyID int64, date string, tog
 	personSet := make(map[int64]bool)
 	for _, personID := range personIDs {
 		personSet[personID] = true
+	}
+	if family.PaymentMode == "together" {
+		if _, err := tx.Exec(
+			`INSERT INTO attendance_defaults(trip_id, family_id, person_id, event_date, selected, weight_micro)
+			 VALUES (?, ?, 0, ?, ?, ?)
+			 ON CONFLICT(trip_id, family_id, person_id, event_date)
+			 DO UPDATE SET selected = excluded.selected, weight_micro = excluded.weight_micro`,
+			tripID, familyID, date, boolToInt(togetherCount > 0), togetherCount*1000000,
+		); err != nil {
+			tx.Rollback()
+			return err
+		}
+	} else {
+		for _, person := range familyPeople {
+			if _, err := tx.Exec(
+				`INSERT INTO attendance_defaults(trip_id, family_id, person_id, event_date, selected, weight_micro)
+				 VALUES (?, ?, ?, ?, ?, ?)
+				 ON CONFLICT(trip_id, family_id, person_id, event_date)
+				 DO UPDATE SET selected = excluded.selected, weight_micro = excluded.weight_micro`,
+				tripID, familyID, person.ID, date, boolToInt(personSet[person.ID]), person.DefaultWeightMicro,
+			); err != nil {
+				tx.Rollback()
+				return err
+			}
+		}
 	}
 	for _, eventID := range eventIDs {
 		if _, err := tx.Exec(
@@ -1202,6 +1252,45 @@ func (s *Store) SetFamilyDateAttendance(tripID, familyID int64, date string, tog
 	return tx.Commit()
 }
 
+func boolToInt(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
+}
+
+func (s *Store) ListAttendanceDefaults(tripID, familyID int64) ([]AttendanceDefault, error) {
+	rows, err := s.DB.Query(
+		`SELECT trip_id, family_id, person_id, event_date, selected, weight_micro
+		 FROM attendance_defaults
+		 WHERE trip_id = ? AND family_id = ?`,
+		tripID, familyID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	defaults := make([]AttendanceDefault, 0)
+	for rows.Next() {
+		var value AttendanceDefault
+		var selected int
+		if err := rows.Scan(
+			&value.TripID,
+			&value.FamilyID,
+			&value.PersonID,
+			&value.Date,
+			&selected,
+			&value.WeightMicro,
+		); err != nil {
+			return nil, err
+		}
+		value.Selected = selected == 1
+		defaults = append(defaults, value)
+	}
+	return defaults, rows.Err()
+}
+
 func (s *Store) SetParticipation(tripID, eventID int64, participations []Participation) error {
 	tx, err := s.DB.Begin()
 	if err != nil {
@@ -1218,16 +1307,8 @@ func (s *Store) SetParticipation(tripID, eventID int64, participations []Partici
 	}
 	before := make([]Participation, 0)
 	for beforeRows.Next() {
-		var participation Participation
-		if err := beforeRows.Scan(
-			&participation.ID,
-			&participation.TripID,
-			&participation.EventID,
-			&participation.FamilyID,
-			&participation.PersonID,
-			&participation.WeightMicro,
-			&participation.DeletedAt,
-		); err != nil {
+		participation, err := scanParticipation(beforeRows)
+		if err != nil {
 			beforeRows.Close()
 			tx.Rollback()
 			return err
@@ -1281,16 +1362,8 @@ func (s *Store) ListParticipations(tripID, eventID int64) ([]Participation, erro
 	defer rows.Close()
 	participations := make([]Participation, 0)
 	for rows.Next() {
-		var participation Participation
-		if err := rows.Scan(
-			&participation.ID,
-			&participation.TripID,
-			&participation.EventID,
-			&participation.FamilyID,
-			&participation.PersonID,
-			&participation.WeightMicro,
-			&participation.DeletedAt,
-		); err != nil {
+		participation, err := scanParticipation(rows)
+		if err != nil {
 			return nil, err
 		}
 		participations = append(participations, participation)
@@ -1322,16 +1395,8 @@ func (s *Store) ListParticipationsForEvents(tripID int64, eventIDs []int64) ([]P
 	defer rows.Close()
 	participations := make([]Participation, 0)
 	for rows.Next() {
-		var participation Participation
-		if err := rows.Scan(
-			&participation.ID,
-			&participation.TripID,
-			&participation.EventID,
-			&participation.FamilyID,
-			&participation.PersonID,
-			&participation.WeightMicro,
-			&participation.DeletedAt,
-		); err != nil {
+		participation, err := scanParticipation(rows)
+		if err != nil {
 			return nil, err
 		}
 		participations = append(participations, participation)
@@ -1533,37 +1598,13 @@ func (s *Store) entitySnapshot(entityType string, entityID int64) (any, error) {
 			        arrival_date, departure_date, deleted_at FROM people WHERE id = ?`,
 			entityID,
 		)
-		var person Person
-		var householdPayer int
-		err := row.Scan(
-			&person.ID,
-			&person.TripID,
-			&person.FamilyID,
-			&person.Name,
-			&householdPayer,
-			&person.DefaultWeightMicro,
-			&person.ArrivalDate,
-			&person.DepartureDate,
-			&person.DeletedAt,
-		)
-		person.IsHouseholdPayer = householdPayer == 1
-		return person, err
+		return scanPerson(row)
 	case "event":
 		row := s.DB.QueryRow(
 			`SELECT id, trip_id, name, event_date, event_type, series_id, deleted_at FROM events WHERE id = ?`,
 			entityID,
 		)
-		var event Event
-		err := row.Scan(
-			&event.ID,
-			&event.TripID,
-			&event.Name,
-			&event.Date,
-			&event.Type,
-			&event.SeriesID,
-			&event.DeletedAt,
-		)
-		return event, err
+		return scanEvent(row)
 	case "bill":
 		row := s.DB.QueryRow(
 			`SELECT id, trip_id, description, bill_date, payer_person_id, amount_cents, note, deleted_at FROM bills WHERE id = ?`,

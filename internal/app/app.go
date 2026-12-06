@@ -41,15 +41,14 @@ type pageData struct {
 	AuditRecords    []store.AuditRecord
 	Deleted         []store.DeletedEntity
 	Event           store.Event
-	Participations  map[int64]int64
 	PersonWeights   map[int64]int64
 	FamilyWeights   map[int64]int64
 	FamilyChecked   map[int64]bool
+	FamilyMixed     map[int64]bool
 	PayerNames      map[int64]string
 	Balances        []balanceView
 	Settlements     []settlementView
 	Error           string
-	Success         string
 }
 
 type balanceView struct {
@@ -79,7 +78,7 @@ type personAttendance struct {
 }
 
 type dayEventGroup struct {
-	Day    store.Event
+	Date   string
 	Events []store.Event
 }
 
@@ -87,11 +86,6 @@ type settlementView struct {
 	From  store.Person
 	To    store.Person
 	Cents int64
-}
-
-type familyRow struct {
-	Family store.Family
-	People []store.Person
 }
 
 func New(store *store.Store) (*App, error) {
@@ -509,10 +503,10 @@ func enumerateDates(startDate, endDate string) []string {
 }
 
 func dateInRange(date, arrival, departure string) bool {
-	if date == "" || arrival == "" || departure == "" {
+	if date == "" || (arrival == "" && departure == "") {
 		return false
 	}
-	return arrival <= date && date <= departure
+	return (arrival == "" || arrival <= date) && (departure == "" || date <= departure)
 }
 
 func personPresentOnDate(person store.Person, family store.Family, date string) bool {
@@ -556,6 +550,23 @@ func (a *App) familyEditPage(w http.ResponseWriter, r *http.Request) {
 			familyPeople = append(familyPeople, person)
 		}
 	}
+	defaults, err := a.store.ListAttendanceDefaults(trip.ID, family.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	defaultsByPersonDate := make(map[int64]map[string]store.AttendanceDefault)
+	defaultsByDate := make(map[string]store.AttendanceDefault)
+	for _, value := range defaults {
+		if value.PersonID == 0 {
+			defaultsByDate[value.Date] = value
+		} else {
+			if defaultsByPersonDate[value.PersonID] == nil {
+				defaultsByPersonDate[value.PersonID] = make(map[string]store.AttendanceDefault)
+			}
+			defaultsByPersonDate[value.PersonID][value.Date] = value
+		}
+	}
 	attendanceDates := make([]attendanceDate, 0)
 	for _, date := range enumerateDates(trip.StartDate, trip.EndDate) {
 		row := attendanceDate{Date: date, TogetherCount: family.MemberCount}
@@ -563,6 +574,9 @@ func (a *App) familyEditPage(w http.ResponseWriter, r *http.Request) {
 		row.PersonAttendance = make([]personAttendance, 0, len(familyPeople))
 		for _, person := range familyPeople {
 			personChecked := personPresentOnDate(person, family, date)
+			if value, ok := defaultsByPersonDate[person.ID][date]; ok {
+				personChecked = value.Selected
+			}
 			if personChecked {
 				checkedCount++
 			}
@@ -573,7 +587,12 @@ func (a *App) familyEditPage(w http.ResponseWriter, r *http.Request) {
 		}
 		if family.PaymentMode == "together" {
 			row.FamilyChecked = dateInRange(date, family.ArrivalDate, family.DepartureDate)
-			row.TogetherCount = family.MemberCount
+			if value, ok := defaultsByDate[date]; ok {
+				row.FamilyChecked = value.Selected
+				if value.WeightMicro > 0 {
+					row.TogetherCount = value.WeightMicro / 1000000
+				}
+			}
 		} else {
 			row.FamilyChecked = len(row.PersonAttendance) > 0 && checkedCount == len(row.PersonAttendance)
 			row.FamilyMixed = checkedCount > 0 && checkedCount < len(row.PersonAttendance)
@@ -685,9 +704,11 @@ func (a *App) updateFamilyAttendance(w http.ResponseWriter, r *http.Request) {
 				togetherCount = family.MemberCount
 				if rawCount := r.FormValue("family_count_" + date); rawCount != "" {
 					parsed, err := strconv.ParseInt(rawCount, 10, 64)
-					if err == nil && parsed > 0 {
-						togetherCount = parsed
+					if err != nil || parsed < 1 || parsed > 1000 {
+						a.serverError(w, r, errors.New("error.member_count_invalid"))
+						return
 					}
+					togetherCount = parsed
 				}
 			}
 		} else {
@@ -828,7 +849,7 @@ func (a *App) eventsPage(w http.ResponseWriter, r *http.Request) {
 			groupIndex = len(groups)
 			groupsByDate[event.Date] = groupIndex
 			groups = append(groups, dayEventGroup{
-				Day:    store.Event{Date: event.Date},
+				Date:   event.Date,
 				Events: []store.Event{},
 			})
 		}
@@ -929,35 +950,41 @@ func (a *App) eventPage(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	participationMap := make(map[int64]int64)
-	for _, participation := range participations {
-		if participation.PersonID != 0 {
-			participationMap[participation.PersonID] = participation.WeightMicro
-		} else {
-			participationMap[-participation.FamilyID] = participation.WeightMicro
-		}
-	}
 	personWeights := make(map[int64]int64)
 	familyWeights := make(map[int64]int64)
 	familyChecked := make(map[int64]bool)
+	familySelectedPeople := make(map[int64]int)
 	for _, participation := range participations {
 		if participation.PersonID != 0 {
 			personWeights[participation.PersonID] = participation.WeightMicro
 			familyChecked[participation.FamilyID] = true
+			familySelectedPeople[participation.FamilyID]++
 		} else {
 			familyWeights[participation.FamilyID] = participation.WeightMicro
 			familyChecked[participation.FamilyID] = true
 		}
 	}
+	familyPeople := make(map[int64]int)
+	for _, person := range people {
+		familyPeople[person.FamilyID]++
+	}
+	familyMixed := make(map[int64]bool)
+	for _, family := range families {
+		if family.PaymentMode == "separate" {
+			selected := familySelectedPeople[family.ID]
+			total := familyPeople[family.ID]
+			familyMixed[family.ID] = selected > 0 && selected < total
+		}
+	}
 	a.render(w, r, "event.html", pageData{
-		Trip:           trip,
-		Event:          event,
-		Families:       families,
-		People:         people,
-		Participations: participationMap,
-		PersonWeights:  personWeights,
-		FamilyWeights:  familyWeights,
-		FamilyChecked:  familyChecked,
+		Trip:          trip,
+		Event:         event,
+		Families:      families,
+		People:        people,
+		PersonWeights: personWeights,
+		FamilyWeights: familyWeights,
+		FamilyChecked: familyChecked,
+		FamilyMixed:   familyMixed,
 	})
 }
 
