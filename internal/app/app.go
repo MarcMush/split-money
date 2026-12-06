@@ -645,8 +645,10 @@ func (a *App) buildAttendanceGroups(
 		}
 		attendance := eventAttendance{
 			Event:            event,
-			TogetherWeight:   int64(family.MemberCount) * 1000000,
 			PersonAttendance: make([]personAttendance, 0, len(people)),
+		}
+		if family.PaymentMode == "together" {
+			attendance.TogetherWeight = int64(family.MemberCount) * 1000000
 		}
 		checked := make(map[int64]bool)
 		for _, participation := range participations {
@@ -658,6 +660,7 @@ func (a *App) buildAttendanceGroups(
 				attendance.TogetherWeight = participation.WeightMicro
 			} else {
 				checked[participation.PersonID] = true
+				attendance.TogetherWeight += participation.WeightMicro
 			}
 		}
 		selected := 0
@@ -691,40 +694,23 @@ func (a *App) buildAttendanceGroups(
 		groups[groupIndex].FamilyChecked = fullySelected && anySelected
 		groups[groupIndex].FamilyMixed = anySelected && !fullySelected
 		groups[groupIndex].InitiallyExpanded = anySelected
-		if family.PaymentMode == "together" {
-			names := make([]string, 0)
-			for _, event := range groups[groupIndex].Events {
-				if event.FamilyChecked {
-					names = append(names, event.Event.Name+" ("+formatWeight(event.TogetherWeight)+")")
-				}
-			}
-			summary := strings.Join(names, ", ")
-			if summary == "" {
-				summary = "—"
-			}
-			groups[groupIndex].Summaries = []string{summary}
-		} else {
-			for _, person := range people {
-				names := make([]string, 0)
-				for _, event := range groups[groupIndex].Events {
-					for _, attendance := range event.PersonAttendance {
-						if attendance.Person.ID == person.ID && attendance.Checked {
-							names = append(names, event.Event.Name)
-						}
-					}
-				}
-				eventsSummary := strings.Join(names, ", ")
-				if eventsSummary == "" {
-					eventsSummary = "—"
-				}
-				groups[groupIndex].Summaries = append(
-					groups[groupIndex].Summaries,
-					person.Name+": "+eventsSummary,
-				)
-			}
-		}
+		groups[groupIndex].Summaries = []string{summarizeAttendanceGroup(groups[groupIndex])}
 	}
 	return groups, nil
+}
+
+func summarizeAttendanceGroup(group attendanceGroup) string {
+	names := make([]string, 0)
+	for _, event := range group.Events {
+		if event.FamilyChecked {
+			names = append(names, event.Event.Name+" ("+formatWeight(event.TogetherWeight)+")")
+		}
+	}
+	summary := strings.Join(names, ", ")
+	if summary == "" {
+		return "—"
+	}
+	return summary
 }
 
 func (a *App) createFamily(w http.ResponseWriter, r *http.Request) {

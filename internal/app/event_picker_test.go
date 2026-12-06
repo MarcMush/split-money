@@ -25,3 +25,21 @@ func TestBuildEventPickersGroupsSeries(t *testing.T) {
 		t.Fatalf("single event picker = %#v", pickers[2])
 	}
 }
+
+func TestSeparateFamilySummaryUsesParts(t *testing.T) {
+	event := store.Event{ID: 1, Name: "Breakfast", Date: "2026-07-10"}
+	attendance := eventAttendance{
+		Event:          event,
+		FamilyChecked:  true,
+		TogetherWeight: 2500000,
+		PersonAttendance: []personAttendance{
+			{Person: store.Person{ID: 1, Name: "Alice"}, Checked: true},
+			{Person: store.Person{ID: 2, Name: "Bob"}, Checked: true},
+		},
+	}
+	group := attendanceGroup{Events: []eventAttendance{attendance}}
+
+	if got := summarizeAttendanceGroup(group); got != "Breakfast (2.5)" {
+		t.Fatalf("summary = %q, want Breakfast (2.5)", got)
+	}
+}
