@@ -1,0 +1,72 @@
+{{define "bill_new.html"}}
+{{template "layout" .}}
+{{end}}
+
+{{define "bill_new_content"}}
+<div class="page-heading">
+  <h1>{{t .Language "bills.add"}}</h1>
+  <a href="/{{.Language}}/t/{{.Trip.Token}}/bills">{{t .Language "common.cancel"}}</a>
+</div>
+
+<section class="card">
+  {{if and .People .Events}}
+  <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/bills" class="form-grid">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>{{t .Language "bills.description"}}
+      <input name="description" required placeholder="{{t .Language "bills.placeholder"}}">
+    </label>
+    <label>{{t .Language "bills.amount"}} ({{.Trip.Currency}})
+      <input name="amount" inputmode="decimal" required placeholder="{{t .Language "bills.amount_placeholder"}}">
+    </label>
+    <label>{{t .Language "bills.date"}}
+      <input name="bill_date" type="date" value="{{.Trip.StartDate}}" required>
+    </label>
+    <label>{{t .Language "bills.payer"}}
+      <select name="payer_person_id" required>
+        {{range .People}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+      </select>
+    </label>
+    <label>{{t .Language "bills.note"}}
+      <textarea name="note" rows="3"></textarea>
+    </label>
+    <fieldset>
+      <legend>{{t .Language "bills.linked_events"}}</legend>
+      <div data-event-picker>
+      {{range .EventPickers}}
+        <div class="event-picker-group" {{if .Series}}data-event-series{{end}}>
+          <div class="event-picker-parent">
+            {{if .Series}}
+              <input type="checkbox" data-event-series-toggle aria-label="{{.Name}}">
+            {{else}}
+              {{range .Events}}<input type="checkbox" name="events" value="{{.ID}}">{{end}}
+            {{end}}
+            {{if .Series}}
+              <button type="button" class="event-picker-label" data-event-series-expand aria-expanded="false" aria-label="{{t $.Language "bills.expand_events"}}: {{.Name}}">
+                {{.Name}} ({{len .Events}})
+                <span class="event-picker-expand" aria-hidden="true"><span></span></span>
+              </button>
+            {{else}}
+              <span>{{.Name}}</span>
+            {{end}}
+          </div>
+          {{if .Series}}
+          <div class="event-picker-children" hidden>
+            {{range .Events}}
+            <label class="event-picker-child">
+              <input type="checkbox" name="events" value="{{.ID}}" data-event-series-item>
+              {{.Name}} ({{.Date}})
+            </label>
+            {{end}}
+          </div>
+          {{end}}
+        </div>
+      {{end}}
+      </div>
+    </fieldset>
+    <button type="submit">{{t .Language "bills.add"}}</button>
+  </form>
+  {{else}}
+  <p>{{t .Language "bills.require_setup"}}</p>
+  {{end}}
+</section>
+{{end}}

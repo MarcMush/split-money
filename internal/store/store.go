@@ -1252,6 +1252,83 @@ func (s *Store) SetFamilyDateAttendance(tripID, familyID int64, date string, tog
 	return tx.Commit()
 }
 
+func (s *Store) SetFamilyEventAttendance(tripID, familyID, eventID, togetherWeight int64, personIDs []int64) error {
+	family, err := s.GetFamily(familyID)
+	if err != nil {
+		return err
+	}
+	event, err := s.GetEvent(tripID, eventID)
+	if err != nil {
+		return err
+	}
+	if family.TripID != tripID || event.TripID != tripID {
+		return errors.New("error.invalid_family")
+	}
+
+	people, err := s.ListPeople(tripID)
+	if err != nil {
+		return err
+	}
+	weights := make(map[int64]int64)
+	for _, person := range people {
+		if person.FamilyID == familyID {
+			weights[person.ID] = person.DefaultWeightMicro
+		}
+	}
+
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(
+		`DELETE FROM participations WHERE trip_id = ? AND event_id = ? AND family_id = ?`,
+		tripID, eventID, familyID,
+	); err != nil {
+		tx.Rollback()
+		return err
+	}
+	if family.PaymentMode == "together" {
+		if togetherWeight > 0 {
+			if _, err := tx.Exec(
+				`INSERT INTO participations(trip_id, event_id, family_id, person_id, weight_micro, created_at)
+				 VALUES (?, ?, ?, NULL, ?, ?)`,
+				tripID, eventID, familyID, togetherWeight, nowUnix(),
+			); err != nil {
+				tx.Rollback()
+				return err
+			}
+		}
+	} else {
+		for _, personID := range personIDs {
+			weight, ok := weights[personID]
+			if !ok {
+				continue
+			}
+			if _, err := tx.Exec(
+				`INSERT INTO participations(trip_id, event_id, family_id, person_id, weight_micro, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?)`,
+				tripID, eventID, familyID, personID, weight, nowUnix(),
+			); err != nil {
+				tx.Rollback()
+				return err
+			}
+		}
+	}
+	if err := s.auditTx(
+		tx,
+		tripID,
+		"update",
+		"event_participation",
+		eventID,
+		nil,
+		map[string]any{"family_id": familyID, "together_weight": togetherWeight, "person_ids": personIDs},
+	); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
 func boolToInt(value bool) int {
 	if value {
 		return 1

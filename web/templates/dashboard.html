@@ -5,20 +5,12 @@
 {{define "dashboard_content"}}
 <div class="page-heading">
   <div>
-    <p class="eyebrow">{{.Trip.StartDate}} {{t .Language "dashboard.to"}} {{.Trip.EndDate}}</p>
+    <p class="eyebrow">{{.Trip.StartDate}}
+    {{if and .Trip.EndDate .Trip.StartDate}}{{t .Language "dashboard.to"}}{{end}}
+    {{.Trip.EndDate}}</p>
     <h1>{{.Trip.Name}}</h1>
   </div>
-  <details class="settings">
-    <summary>{{t .Language "dashboard.settings"}}</summary>
-    <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/settings" class="form-grid">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <label>{{t .Language "trip.name"}}<input name="name" value="{{.Trip.Name}}" required></label>
-      <label>{{t .Language "trip.currency"}}<input name="currency" value="{{.Trip.Currency}}" required maxlength="8"></label>
-      <label>{{t .Language "trip.start_date"}}<input name="start_date" type="date" value="{{.Trip.StartDate}}"></label>
-      <label>{{t .Language "trip.end_date"}}<input name="end_date" type="date" value="{{.Trip.EndDate}}"></label>
-      <button type="submit">{{t .Language "common.save"}}</button>
-    </form>
-  </details>
+  <a class="button secondary" href="/{{.Language}}/t/{{.Trip.Token}}/settings">{{t .Language "dashboard.settings"}}</a>
 </div>
 
 <section class="grid-two">

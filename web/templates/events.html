@@ -21,12 +21,14 @@
   <ul class="event-list">
   {{range .Events}}
     <li>
-      <a href="/{{$.Language}}/t/{{$.Trip.Token}}/events/{{.ID}}">{{.Name}}</a>
-      <small>{{eventType $.Language .Type}}</small>
-      <form method="post" action="/{{$.Language}}/t/{{$.Trip.Token}}/events/{{.ID}}/delete" onsubmit="return confirm('{{t $.Language "confirm.delete_event"}}')">
+      <!-- <form method="post" action="/{{$.Language}}/t/{{$.Trip.Token}}/events/{{.ID}}/delete" onsubmit="return confirm('{{t $.Language "confirm.delete_event"}}')"> -->
+        <a href="/{{$.Language}}/t/{{$.Trip.Token}}/events/{{.ID}}">{{.Name}}</a>
+        <!-- &nbsp;
+        <small>{{eventType $.Language .Type}}</small>
+        &nbsp;
         <input type="hidden" name="csrf" value="{{$.CSRF}}">
         <button class="link danger" type="submit">{{t $.Language "common.delete"}}</button>
-      </form>
+      </form> -->
     </li>
   {{end}}
   </ul>

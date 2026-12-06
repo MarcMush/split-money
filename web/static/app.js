@@ -1,24 +1,39 @@
 document.addEventListener("change", (event) => {
-  const familyDate = event.target.closest("[data-family-date]");
-  if (familyDate) {
-    const date = familyDate.dataset.familyDate;
-    document
-      .querySelectorAll(`[data-person-date="${date}"]`)
-      .forEach((personCheckbox) => {
-        personCheckbox.checked = familyDate.checked;
-      });
-    familyDate.indeterminate = false;
+  const seriesToggle = event.target.closest("[data-event-series-toggle]");
+  if (seriesToggle) {
+    seriesToggle.indeterminate = false;
+    const series = seriesToggle.closest("[data-event-series]");
+    series.querySelectorAll("[data-event-series-item]").forEach((item) => {
+      item.checked = seriesToggle.checked;
+    });
   }
 
-  const personDate = event.target.closest("[data-person-date]");
-  if (personDate) {
-    const date = personDate.dataset.personDate;
-    const familyCheckbox = document.querySelector(
-      `[data-family-date="${date}"]`
-    );
+  const seriesItem = event.target.closest("[data-event-series-item]");
+  if (seriesItem) {
+    const series = seriesItem.closest("[data-event-series]");
+    const items = Array.from(series.querySelectorAll("[data-event-series-item]"));
+    const selected = items.filter((item) => item.checked).length;
+    const toggle = series.querySelector("[data-event-series-toggle]");
+    toggle.checked = selected === items.length;
+    toggle.indeterminate = selected > 0 && selected < items.length;
+  }
+
+  const familyEvent = event.target.closest("[data-family-event]");
+  if (familyEvent) {
+    const eventID = familyEvent.dataset.familyEvent;
+    document.querySelectorAll(`[data-person-event="${eventID}"]`).forEach((personCheckbox) => {
+      personCheckbox.checked = familyEvent.checked;
+    });
+    familyEvent.indeterminate = false;
+  }
+
+  const personEvent = event.target.closest("[data-person-event]");
+  if (personEvent) {
+    const eventID = personEvent.dataset.personEvent;
+    const familyCheckbox = document.querySelector(`[data-family-event="${eventID}"]`);
     if (familyCheckbox) {
       const personCheckboxes = Array.from(
-        document.querySelectorAll(`[data-person-date="${date}"]`)
+        document.querySelectorAll(`[data-person-event="${eventID}"]`)
       );
       const checkedCount = personCheckboxes.filter(
         (checkbox) => checkbox.checked
@@ -29,13 +44,13 @@ document.addEventListener("change", (event) => {
     }
   }
 
-  const togetherDate = event.target.closest("[data-together-date]");
-  if (togetherDate) {
-    const count = togetherDate
-      .closest("[data-family-attendance]")
-      ?.querySelector(`[name="family_count_${togetherDate.dataset.togetherDate}"]`);
-    if (count) {
-      count.disabled = !togetherDate.checked;
+  const togetherEvent = event.target.closest("[data-together-event]");
+  if (togetherEvent) {
+    const weight = document.querySelector(
+      `[name="family_weight_${togetherEvent.dataset.togetherEvent}"]`
+    );
+    if (weight) {
+      weight.disabled = !togetherEvent.checked;
     }
   }
 
@@ -97,23 +112,48 @@ document.addEventListener("change", (event) => {
 });
 
 document.addEventListener("DOMContentLoaded", () => {
-  document.querySelectorAll("[data-mixed='true'][data-family-date]").forEach((checkbox) => {
+  document.querySelectorAll("[data-mixed='true'][data-family-event]").forEach((checkbox) => {
     checkbox.indeterminate = true;
   });
   document.querySelectorAll("[data-mixed='true'][data-family-toggle]").forEach((checkbox) => {
     checkbox.indeterminate = true;
   });
-  document.querySelectorAll("[data-together-date]").forEach((checkbox) => {
-    const count = document.querySelector(
-      `[name="family_count_${checkbox.dataset.togetherDate}"]`
+  document.querySelectorAll("[data-together-event]").forEach((checkbox) => {
+    const weight = document.querySelector(
+      `[name="family_weight_${checkbox.dataset.togetherEvent}"]`
     );
-    if (count) {
-      count.disabled = !checkbox.checked;
+    if (weight) {
+      weight.disabled = !checkbox.checked;
     }
   });
 });
 
 document.addEventListener("click", (event) => {
+  const dayToggle = event.target.closest("[data-attendance-day-toggle]");
+  if (dayToggle) {
+    const tbody = dayToggle.closest("[data-attendance-day]");
+    tbody.classList.toggle("collapsed");
+    dayToggle.setAttribute(
+      "aria-expanded",
+      String(!tbody.classList.contains("collapsed"))
+    );
+    return;
+  }
+
+  const expandSeries = event.target.closest("[data-event-series-expand]");
+  if (expandSeries) {
+    const series = expandSeries.closest("[data-event-series]");
+    const children = series
+      .querySelector(".event-picker-children");
+    children.hidden = !children.hidden;
+    series
+      .querySelectorAll("[data-event-series-expand]")
+      .forEach((control) => {
+        control.setAttribute("aria-expanded", String(!children.hidden));
+      });
+    return;
+  }
+
   const addMember = event.target.closest("[data-add-member]");
   if (addMember) {
     const roster = addMember.closest("[data-member-roster]");

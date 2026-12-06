@@ -40,58 +40,66 @@
 
 <section class="card">
   <h2>{{t .Language "families.attendance"}}</h2>
-  {{if .AttendanceDates}}
+  {{if .AttendanceGroups}}
   <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/families/{{.Family.ID}}/attendance" data-family-attendance>
     <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <div class="attendance-grid">
-      <div class="attendance-head">
-        <strong>{{.Family.Name}}</strong>
-        {{range .AttendanceDates}}
-        <span>{{.Date}}</span>
+    <div class="attendance-table-wrap">
+      <table class="attendance-table">
+        {{if eq .Family.PaymentMode "separate"}}
+        <thead>
+          <tr>
+            <th>{{t .Language "events.name"}}</th>
+            <th>{{t .Language "families.whole_family"}}</th>
+            {{range .People}}<th>{{.Name}}</th>{{end}}
+          </tr>
+        </thead>
+        {{else}}
+        <thead>
+          <tr>
+            <th>{{t .Language "events.name"}}</th>
+            <th>{{t .Language "participation.title"}}</th>
+            <th>{{t .Language "participation.weight"}}</th>
+          </tr>
+        </thead>
         {{end}}
-      </div>
-      {{if eq .Family.PaymentMode "together"}}
-      <div class="attendance-row">
-        <strong>{{.Family.Name}}</strong>
-        {{range .AttendanceDates}}
-        <label class="attendance-cell">
-          <input type="checkbox" name="family_date_{{.Date}}" {{if .FamilyChecked}}checked{{end}} data-together-date="{{.Date}}">
-          <input type="number" name="family_count_{{.Date}}" min="1" max="1000" value="{{.TogetherCount}}" aria-label="{{.Date}}">
-        </label>
+        {{range .AttendanceGroups}}
+        <tbody data-attendance-day>
+          <tr class="attendance-day">
+            <th colspan="{{if eq $.Family.PaymentMode "separate"}}{{add 2 (len $.People)}}{{else}}3{{end}}">
+              <button type="button" class="event-picker-label" data-attendance-day-toggle aria-expanded="true">
+                {{.Date}}
+                <span class="event-picker-expand" aria-hidden="true"><span></span></span>
+              </button>
+            </th>
+          </tr>
+          {{range .Events}}
+          {{$event := .}}
+          <tr>
+            <td>{{.Event.Name}}</td>
+            {{if eq $.Family.PaymentMode "together"}}
+            <td><input type="checkbox" name="family_event_{{.Event.ID}}" {{if .FamilyChecked}}checked{{end}} data-together-event="{{.Event.ID}}"></td>
+            <td><input name="family_weight_{{.Event.ID}}" inputmode="decimal" value="{{weight .TogetherWeight}}" {{if not .FamilyChecked}}disabled{{end}}></td>
+            {{else}}
+            <td>
+              <input type="checkbox"
+                     {{if .FamilyChecked}}checked{{end}}
+                     {{if .FamilyMixed}}data-mixed="true"{{end}}
+                     data-family-event="{{.Event.ID}}">
+            </td>
+            {{range .PersonAttendance}}
+            <td><input type="checkbox" name="person_{{.Person.ID}}_event_{{$event.Event.ID}}" {{if .Checked}}checked{{end}} data-person-event="{{$event.Event.ID}}"></td>
+            {{end}}
+            {{end}}
+          </tr>
+          {{end}}
+        </tbody>
         {{end}}
-      </div>
-      {{else}}
-      <div class="attendance-row">
-        <strong>{{t .Language "families.whole_family"}}</strong>
-        {{range .AttendanceDates}}
-        <label class="attendance-cell">
-          <input type="checkbox"
-                 {{if .FamilyChecked}}checked{{end}}
-                 data-family-date="{{.Date}}"
-                 {{if .FamilyMixed}}data-mixed="true"{{end}}>
-        </label>
-        {{end}}
-      </div>
-      {{range .People}}
-      {{$person := .}}
-      <div class="attendance-row">
-        <span>{{.Name}}</span>
-        {{range $.AttendanceDates}}
-        {{$attendance := .}}
-        <label class="attendance-cell">
-          {{range .PersonAttendance}}{{if eq .Person.ID $person.ID}}
-          <input type="checkbox" name="person_{{$person.ID}}_date_{{$attendance.Date}}" {{if .Checked}}checked{{end}} data-person-date="{{$attendance.Date}}" data-person-id="{{$person.ID}}">
-          {{end}}{{end}}
-        </label>
-        {{end}}
-      </div>
-      {{end}}
-      {{end}}
+      </table>
     </div>
     <button type="submit">{{t .Language "families.save_attendance"}}</button>
   </form>
   {{else}}
-  <p>{{t .Language "families.no_attendance_dates"}}</p>
+  <p>{{t .Language "events.empty"}}</p>
   {{end}}
 </section>
 

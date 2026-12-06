@@ -181,6 +181,23 @@ func TestDailyEventLinkAndDateDefaults(t *testing.T) {
 	if !foundCustomCount {
 		t.Fatalf("future event did not use attendance default: %#v", participations)
 	}
+
+	if err := store.SetFamilyEventAttendance(trip.ID, together.ID, dailyEvents[0].ID, 2500000, nil); err != nil {
+		t.Fatal(err)
+	}
+	participations, err = store.ListParticipations(trip.ID, dailyEvents[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundFractionalWeight := false
+	for _, participation := range participations {
+		if participation.FamilyID == together.ID && participation.WeightMicro == 2500000 {
+			foundFractionalWeight = true
+		}
+	}
+	if !foundFractionalWeight {
+		t.Fatalf("together fractional attendance not saved: %#v", participations)
+	}
 }
 
 func TestDailyEventsRequireTripDates(t *testing.T) {

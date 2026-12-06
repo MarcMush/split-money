@@ -24,31 +24,32 @@ type App struct {
 }
 
 type pageData struct {
-	CSRF            string
-	Page            string
-	Language        string
-	CurrentPath     string
-	Trip            store.Trip
-	Families        []store.Family
-	FamilyCards     []familyCard
-	Family          store.Family
-	People          []store.Person
-	Events          []store.Event
-	EventKind       string
-	DayGroups       []dayEventGroup
-	AttendanceDates []attendanceDate
-	Bills           []store.Bill
-	AuditRecords    []store.AuditRecord
-	Deleted         []store.DeletedEntity
-	Event           store.Event
-	PersonWeights   map[int64]int64
-	FamilyWeights   map[int64]int64
-	FamilyChecked   map[int64]bool
-	FamilyMixed     map[int64]bool
-	PayerNames      map[int64]string
-	Balances        []balanceView
-	Settlements     []settlementView
-	Error           string
+	CSRF             string
+	Page             string
+	Language         string
+	CurrentPath      string
+	Trip             store.Trip
+	Families         []store.Family
+	FamilyCards      []familyCard
+	Family           store.Family
+	People           []store.Person
+	Events           []store.Event
+	EventPickers     []eventPicker
+	EventKind        string
+	DayGroups        []dayEventGroup
+	AttendanceGroups []attendanceGroup
+	Bills            []store.Bill
+	AuditRecords     []store.AuditRecord
+	Deleted          []store.DeletedEntity
+	Event            store.Event
+	PersonWeights    map[int64]int64
+	FamilyWeights    map[int64]int64
+	FamilyChecked    map[int64]bool
+	FamilyMixed      map[int64]bool
+	PayerNames       map[int64]string
+	Balances         []balanceView
+	Settlements      []settlementView
+	Error            string
 }
 
 type balanceView struct {
@@ -64,11 +65,16 @@ type familyCard struct {
 	MemberNames string
 }
 
-type attendanceDate struct {
-	Date             string
+type attendanceGroup struct {
+	Date   string
+	Events []eventAttendance
+}
+
+type eventAttendance struct {
+	Event            store.Event
 	FamilyChecked    bool
 	FamilyMixed      bool
-	TogetherCount    int64
+	TogetherWeight   int64
 	PersonAttendance []personAttendance
 }
 
@@ -82,6 +88,12 @@ type dayEventGroup struct {
 	Events []store.Event
 }
 
+type eventPicker struct {
+	Name   string
+	Series bool
+	Events []store.Event
+}
+
 type settlementView struct {
 	From  store.Person
 	To    store.Person
@@ -90,7 +102,8 @@ type settlementView struct {
 
 func New(store *store.Store) (*App, error) {
 	funcMap := template.FuncMap{
-		"t": i18n.T,
+		"t":   i18n.T,
+		"add": func(a, b int) int { return a + b },
 		"languageURL": func(path, language string) string {
 			return localizedPath(path, language)
 		},
@@ -183,6 +196,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /{lang}/trips", a.createTrip)
 
 	mux.HandleFunc("GET /{lang}/t/{token}", a.dashboard)
+	mux.HandleFunc("GET /{lang}/t/{token}/settings", a.tripSettingsPage)
 	mux.HandleFunc("POST /{lang}/t/{token}/settings", a.updateTrip)
 	mux.HandleFunc("GET /{lang}/t/{token}/families", a.familiesPage)
 	mux.HandleFunc("GET /{lang}/t/{token}/families/new", a.familyNewPage)
@@ -201,6 +215,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /{lang}/t/{token}/events/{id}/participation", a.updateParticipation)
 	mux.HandleFunc("POST /{lang}/t/{token}/events/{id}/delete", a.deleteEvent)
 	mux.HandleFunc("GET /{lang}/t/{token}/bills", a.billsPage)
+	mux.HandleFunc("GET /{lang}/t/{token}/bills/new", a.billNewPage)
 	mux.HandleFunc("POST /{lang}/t/{token}/bills", a.createBill)
 	mux.HandleFunc("POST /{lang}/t/{token}/bills/{id}/delete", a.deleteBill)
 	mux.HandleFunc("GET /{lang}/t/{token}/audit", a.auditPage)
@@ -427,6 +442,14 @@ func (a *App) dashboard(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (a *App) tripSettingsPage(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	a.render(w, r, "trip_settings.html", pageData{Trip: trip})
+}
+
 func (a *App) updateTrip(w http.ResponseWriter, r *http.Request) {
 	trip, ok := a.tripFromRequest(w, r)
 	if !ok {
@@ -550,61 +573,76 @@ func (a *App) familyEditPage(w http.ResponseWriter, r *http.Request) {
 			familyPeople = append(familyPeople, person)
 		}
 	}
-	defaults, err := a.store.ListAttendanceDefaults(trip.ID, family.ID)
+	events, err := a.store.ListEvents(trip.ID)
 	if err != nil {
 		a.serverError(w, r, err)
 		return
 	}
-	defaultsByPersonDate := make(map[int64]map[string]store.AttendanceDefault)
-	defaultsByDate := make(map[string]store.AttendanceDefault)
-	for _, value := range defaults {
-		if value.PersonID == 0 {
-			defaultsByDate[value.Date] = value
-		} else {
-			if defaultsByPersonDate[value.PersonID] == nil {
-				defaultsByPersonDate[value.PersonID] = make(map[string]store.AttendanceDefault)
-			}
-			defaultsByPersonDate[value.PersonID][value.Date] = value
-		}
-	}
-	attendanceDates := make([]attendanceDate, 0)
-	for _, date := range enumerateDates(trip.StartDate, trip.EndDate) {
-		row := attendanceDate{Date: date, TogetherCount: family.MemberCount}
-		checkedCount := 0
-		row.PersonAttendance = make([]personAttendance, 0, len(familyPeople))
-		for _, person := range familyPeople {
-			personChecked := personPresentOnDate(person, family, date)
-			if value, ok := defaultsByPersonDate[person.ID][date]; ok {
-				personChecked = value.Selected
-			}
-			if personChecked {
-				checkedCount++
-			}
-			row.PersonAttendance = append(row.PersonAttendance, personAttendance{
-				Person:  person,
-				Checked: personChecked,
-			})
-		}
-		if family.PaymentMode == "together" {
-			row.FamilyChecked = dateInRange(date, family.ArrivalDate, family.DepartureDate)
-			if value, ok := defaultsByDate[date]; ok {
-				row.FamilyChecked = value.Selected
-				if value.WeightMicro > 0 {
-					row.TogetherCount = value.WeightMicro / 1000000
-				}
-			}
-		} else {
-			row.FamilyChecked = len(row.PersonAttendance) > 0 && checkedCount == len(row.PersonAttendance)
-			row.FamilyMixed = checkedCount > 0 && checkedCount < len(row.PersonAttendance)
-		}
-		attendanceDates = append(attendanceDates, row)
+	attendanceGroups, err := a.buildAttendanceGroups(trip.ID, family, familyPeople, events)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
 	}
 	a.render(w, r, "family_edit.html", pageData{
-		Trip:            trip,
-		Family:          family,
-		People:          familyPeople,
-		AttendanceDates: attendanceDates,
+		Trip:             trip,
+		Family:           family,
+		People:           familyPeople,
+		AttendanceGroups: attendanceGroups,
 	})
+}
+
+func (a *App) buildAttendanceGroups(
+	tripID int64,
+	family store.Family,
+	people []store.Person,
+	events []store.Event,
+) ([]attendanceGroup, error) {
+	indexByDate := make(map[string]int)
+	groups := make([]attendanceGroup, 0)
+	for _, event := range events {
+		participations, err := a.store.ListParticipations(tripID, event.ID)
+		if err != nil {
+			return nil, err
+		}
+		attendance := eventAttendance{
+			Event:            event,
+			TogetherWeight:   int64(family.MemberCount) * 1000000,
+			PersonAttendance: make([]personAttendance, 0, len(people)),
+		}
+		checked := make(map[int64]bool)
+		for _, participation := range participations {
+			if participation.FamilyID != family.ID {
+				continue
+			}
+			if participation.PersonID == 0 {
+				attendance.FamilyChecked = true
+				attendance.TogetherWeight = participation.WeightMicro
+			} else {
+				checked[participation.PersonID] = true
+			}
+		}
+		selected := 0
+		for _, person := range people {
+			isChecked := checked[person.ID]
+			if isChecked {
+				selected++
+			}
+			attendance.PersonAttendance = append(attendance.PersonAttendance, personAttendance{
+				Person: person, Checked: isChecked,
+			})
+		}
+		attendance.FamilyChecked = attendance.FamilyChecked || selected > 0
+		attendance.FamilyMixed = selected > 0 && selected < len(people)
+
+		groupIndex, ok := indexByDate[event.Date]
+		if !ok {
+			groupIndex = len(groups)
+			indexByDate[event.Date] = groupIndex
+			groups = append(groups, attendanceGroup{Date: event.Date})
+		}
+		groups[groupIndex].Events = append(groups[groupIndex].Events, attendance)
+	}
+	return groups, nil
 }
 
 func (a *App) createFamily(w http.ResponseWriter, r *http.Request) {
@@ -695,33 +733,41 @@ func (a *App) updateFamilyAttendance(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
+	events, err := a.store.ListEvents(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
 
-	for _, date := range enumerateDates(trip.StartDate, trip.EndDate) {
-		togetherCount := int64(0)
+	for _, event := range events {
+		togetherWeight := int64(0)
 		personIDs := make([]int64, 0)
 		if family.PaymentMode == "together" {
-			if r.FormValue("family_date_"+date) == "on" {
-				togetherCount = family.MemberCount
-				if rawCount := r.FormValue("family_count_" + date); rawCount != "" {
-					parsed, err := strconv.ParseInt(rawCount, 10, 64)
-					if err != nil || parsed < 1 || parsed > 1000 {
-						a.serverError(w, r, errors.New("error.member_count_invalid"))
-						return
-					}
-					togetherCount = parsed
+			if r.FormValue(fmt.Sprintf("family_event_%d", event.ID)) == "on" {
+				weight, err := parseWeight(r.FormValue(fmt.Sprintf("family_weight_%d", event.ID)))
+				if err != nil || weight <= 0 {
+					a.serverError(w, r, errors.New("error.invalid_weight"))
+					return
 				}
+				togetherWeight = weight
 			}
 		} else {
 			for _, person := range people {
 				if person.FamilyID != familyID {
 					continue
 				}
-				if r.FormValue(fmt.Sprintf("person_%d_date_%s", person.ID, date)) == "on" {
+				if r.FormValue(fmt.Sprintf("person_%d_event_%d", person.ID, event.ID)) == "on" {
 					personIDs = append(personIDs, person.ID)
 				}
 			}
 		}
-		if err := a.store.SetFamilyDateAttendance(trip.ID, familyID, date, togetherCount, personIDs); err != nil {
+		if err := a.store.SetFamilyEventAttendance(
+			trip.ID,
+			familyID,
+			event.ID,
+			togetherWeight,
+			personIDs,
+		); err != nil {
 			a.serverError(w, r, err)
 			return
 		}
@@ -1081,17 +1127,7 @@ func (a *App) billsPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	families, err := a.store.ListFamilies(trip.ID)
-	if err != nil {
-		a.serverError(w, r, err)
-		return
-	}
 	people, err := a.store.ListBillPayers(trip.ID)
-	if err != nil {
-		a.serverError(w, r, err)
-		return
-	}
-	events, err := a.store.ListEvents(trip.ID)
 	if err != nil {
 		a.serverError(w, r, err)
 		return
@@ -1107,12 +1143,60 @@ func (a *App) billsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	a.render(w, r, "bills.html", pageData{
 		Trip:       trip,
-		Families:   families,
 		People:     people,
-		Events:     events,
 		Bills:      bills,
 		PayerNames: payerNames,
 	})
+}
+
+func (a *App) billNewPage(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	people, err := a.store.ListBillPayers(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	events, err := a.store.ListEvents(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	eventPickers := buildEventPickers(events)
+	a.render(w, r, "bill_new.html", pageData{
+		Trip:         trip,
+		People:       people,
+		Events:       events,
+		EventPickers: eventPickers,
+	})
+}
+
+func buildEventPickers(events []store.Event) []eventPicker {
+	pickers := make([]eventPicker, 0)
+	seriesIndex := make(map[string]int)
+	for _, event := range events {
+		if event.SeriesID == "" {
+			pickers = append(pickers, eventPicker{
+				Name:   event.Name,
+				Events: []store.Event{event},
+			})
+			continue
+		}
+		index, ok := seriesIndex[event.SeriesID]
+		if !ok {
+			index = len(pickers)
+			seriesIndex[event.SeriesID] = index
+			pickers = append(pickers, eventPicker{
+				Name:   event.Name,
+				Series: true,
+				Events: []store.Event{},
+			})
+		}
+		pickers[index].Events = append(pickers[index].Events, event)
+	}
+	return pickers
 }
 
 func (a *App) createBill(w http.ResponseWriter, r *http.Request) {

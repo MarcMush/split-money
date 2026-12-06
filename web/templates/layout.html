@@ -29,6 +29,8 @@
   <main>
     {{if eq .Page "home_content"}}
       {{template "home_content" .}}
+    {{else if eq .Page "trip_settings_content"}}
+      {{template "trip_settings_content" .}}
     {{else if eq .Page "dashboard_content"}}
       {{template "dashboard_content" .}}
     {{else if eq .Page "families_content"}}
@@ -45,6 +47,8 @@
       {{template "event_content" .}}
     {{else if eq .Page "bills_content"}}
       {{template "bills_content" .}}
+    {{else if eq .Page "bill_new_content"}}
+      {{template "bill_new_content" .}}
     {{else if eq .Page "audit_content"}}
       {{template "audit_content" .}}
     {{else if eq .Page "recovery_content"}}
