@@ -264,6 +264,12 @@ ul, ol { padding-left: 1.25rem; }
 
 .attendance-table-wrap { overflow-x: auto; }
 .attendance-table { min-width: 520px; }
+.attendance-all-row th,
+.attendance-day th { text-align: left; }
+.attendance-all-row td,
+.attendance-day td { text-align: center; }
+.attendance-day > th { text-align: left; }
+.attendance-day > th > input { width: 18px; height: 18px; margin-right: 0.35rem; }
 .attendance-table th:not(:first-child),
 .attendance-table td:not(:first-child) { text-align: center; }
 .attendance-table input[type="checkbox"] { width: 18px; height: 18px; }

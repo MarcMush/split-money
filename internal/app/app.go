@@ -66,8 +66,11 @@ type familyCard struct {
 }
 
 type attendanceGroup struct {
-	Date   string
-	Events []eventAttendance
+	Date              string
+	Events            []eventAttendance
+	FamilyChecked     bool
+	FamilyMixed       bool
+	InitiallyExpanded bool
 }
 
 type eventAttendance struct {
@@ -641,6 +644,17 @@ func (a *App) buildAttendanceGroups(
 			groups = append(groups, attendanceGroup{Date: event.Date})
 		}
 		groups[groupIndex].Events = append(groups[groupIndex].Events, attendance)
+	}
+	for groupIndex := range groups {
+		fullySelected := true
+		anySelected := false
+		for _, event := range groups[groupIndex].Events {
+			anySelected = anySelected || event.FamilyChecked
+			fullySelected = fullySelected && event.FamilyChecked
+		}
+		groups[groupIndex].FamilyChecked = fullySelected && anySelected
+		groups[groupIndex].FamilyMixed = anySelected && !fullySelected
+		groups[groupIndex].InitiallyExpanded = anySelected
 	}
 	return groups, nil
 }
