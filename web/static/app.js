@@ -23,7 +23,7 @@ document.addEventListener("change", (event) => {
     document.querySelectorAll("[data-attendance-day]").forEach((day) => {
       setAttendanceDaySelected(day, attendanceAll.checked);
     });
-    updateAttendanceAll();
+    refreshAttendanceState();
     return;
   }
 
@@ -35,10 +35,7 @@ document.addEventListener("change", (event) => {
       .forEach((checkbox) => {
         checkbox.checked = memberAll.checked;
       });
-    document.querySelectorAll("[data-attendance-day]").forEach(updateAttendanceDay);
-    updateFamilyEventControls();
-    updateAttendanceMemberControls();
-    updateAttendanceAll();
+    refreshAttendanceState();
     return;
   }
 
@@ -51,10 +48,7 @@ document.addEventListener("change", (event) => {
     ).forEach((checkbox) => {
       checkbox.checked = dayMember.checked;
     });
-    updateFamilyEventControls(day);
-    updateAttendanceDay(day);
-    updateAttendanceMemberControls();
-    updateAttendanceAll();
+    refreshAttendanceState();
     return;
   }
 
@@ -62,10 +56,7 @@ document.addEventListener("change", (event) => {
   if (daySelect) {
     const day = daySelect.closest("[data-attendance-day]");
     setAttendanceDaySelected(day, daySelect.checked);
-    updateFamilyEventControls(day);
-    updateAttendanceDay(day);
-    updateAttendanceMemberControls();
-    updateAttendanceAll();
+    refreshAttendanceState();
     return;
   }
 
@@ -75,10 +66,7 @@ document.addEventListener("change", (event) => {
     document.querySelectorAll(`[data-person-event="${eventID}"]`).forEach((personCheckbox) => {
       personCheckbox.checked = familyEvent.checked;
     });
-    familyEvent.indeterminate = false;
-    updateAttendanceDay(familyEvent.closest("[data-attendance-day]"));
-    updateAttendanceMemberControls();
-    updateAttendanceAll();
+    refreshAttendanceState();
   }
 
   const personEvent = event.target.closest("[data-person-event]");
@@ -92,13 +80,13 @@ document.addEventListener("change", (event) => {
       const checkedCount = personCheckboxes.filter(
         (checkbox) => checkbox.checked
       ).length;
-      familyCheckbox.checked = checkedCount === personCheckboxes.length;
-      familyCheckbox.indeterminate =
-        checkedCount > 0 && checkedCount < personCheckboxes.length;
+      setTriState(
+        familyCheckbox,
+        checkedCount,
+        personCheckboxes.length
+      );
     }
-    updateAttendanceDay(personEvent.closest("[data-attendance-day]"));
-    updateAttendanceMemberControls();
-    updateAttendanceAll();
+    refreshAttendanceState();
   }
 
   const togetherEvent = event.target.closest("[data-together-event]");
@@ -109,8 +97,7 @@ document.addEventListener("change", (event) => {
     if (weight) {
       weight.disabled = !togetherEvent.checked;
     }
-    updateAttendanceDay(togetherEvent.closest("[data-attendance-day]"));
-    updateAttendanceAll();
+    refreshAttendanceState();
   }
 
   const toggle = event.target.closest("[data-separate-toggle]");
@@ -204,8 +191,7 @@ function setAttendanceDaySelected(day, selected) {
     daySelect.checked = selected;
     daySelect.indeterminate = false;
   }
-  updateAttendanceDay(day);
-  updateAttendanceMemberControls();
+  refreshAttendanceState();
 }
 
 function updateAttendanceDay(day) {
@@ -229,9 +215,7 @@ function updateAttendanceDay(day) {
   });
   const daySelect = day.querySelector("[data-attendance-day-select]");
   if (!daySelect) return;
-  daySelect.checked = eventIDs.size > 0 && selectedEvents === eventIDs.size;
-  daySelect.indeterminate =
-    hasPartialEvent || (selectedEvents > 0 && selectedEvents < eventIDs.size);
+  setTriState(daySelect, selectedEvents, eventIDs.size, hasPartialEvent);
 }
 
 function updateAttendanceAll() {
@@ -240,11 +224,13 @@ function updateAttendanceAll() {
   const daySelects = Array.from(
     document.querySelectorAll("[data-attendance-day-select]")
   );
-  const checked = daySelects.filter((checkbox) => checkbox.checked).length;
-  all.checked = daySelects.length > 0 && checked === daySelects.length;
-  all.indeterminate =
-    (checked > 0 && checked < daySelects.length) ||
-    daySelects.some((checkbox) => checkbox.indeterminate);
+  const checked = daySelects.filter(
+    (checkbox) => checkbox.checked && !checkbox.indeterminate
+  ).length;
+  const hasSelection = daySelects.some(
+    (checkbox) => checkbox.checked || checkbox.indeterminate
+  );
+  setTriState(all, checked, daySelects.length, hasSelection && checked < daySelects.length);
 }
 
 function updateFamilyEventControls(scope = document) {
@@ -254,8 +240,7 @@ function updateFamilyEventControls(scope = document) {
       scope.querySelectorAll(`[data-person-event="${eventID}"]`)
     );
     const selected = members.filter((checkbox) => checkbox.checked).length;
-    family.checked = members.length > 0 && selected === members.length;
-    family.indeterminate = selected > 0 && selected < members.length;
+    setTriState(family, selected, members.length);
   });
 }
 
@@ -268,8 +253,7 @@ function updateAttendanceMemberControls() {
       )
     );
     const selected = members.filter((checkbox) => checkbox.checked).length;
-    all.checked = members.length > 0 && selected === members.length;
-    all.indeterminate = selected > 0 && selected < members.length;
+    setTriState(all, selected, members.length);
   });
   document.querySelectorAll("[data-attendance-day-member]").forEach((dayMember) => {
     const day = dayMember.closest("[data-attendance-day]");
@@ -280,18 +264,24 @@ function updateAttendanceMemberControls() {
       )
     );
     const selected = members.filter((checkbox) => checkbox.checked).length;
-    dayMember.checked = members.length > 0 && selected === members.length;
-    dayMember.indeterminate = selected > 0 && selected < members.length;
+    setTriState(dayMember, selected, members.length);
   });
 }
 
-function initializeAttendanceControls() {
-  document.querySelectorAll("[data-attendance-day]").forEach((day) => {
-    updateFamilyEventControls(day);
-    updateAttendanceDay(day);
-  });
+function setTriState(checkbox, selected, total, forceMixed = false) {
+  checkbox.checked = total > 0 && selected === total;
+  checkbox.indeterminate = forceMixed || (selected > 0 && selected < total);
+}
+
+function refreshAttendanceState() {
+  updateFamilyEventControls();
+  document.querySelectorAll("[data-attendance-day]").forEach(updateAttendanceDay);
   updateAttendanceMemberControls();
   updateAttendanceAll();
+}
+
+function initializeAttendanceControls() {
+  refreshAttendanceState();
 }
 
 document.addEventListener("click", (event) => {
