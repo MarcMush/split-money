@@ -57,13 +57,13 @@ type FamilyMember struct {
 }
 
 type Event struct {
-	ID            int64
-	TripID        int64
-	Name          string
-	Date          string
-	Type          string
-	ParentEventID int64
-	DeletedAt     int64
+	ID        int64
+	TripID    int64
+	Name      string
+	Date      string
+	Type      string
+	SeriesID  string
+	DeletedAt int64
 }
 
 type Participation struct {
@@ -186,12 +186,11 @@ func (s *Store) initializeSchema() error {
 			trip_id INTEGER NOT NULL,
 			name TEXT NOT NULL,
 			event_date TEXT NOT NULL,
-			event_type TEXT NOT NULL CHECK(event_type IN ('day','meal','activity')),
-			parent_event_id INTEGER,
+			event_type TEXT NOT NULL CHECK(event_type IN ('meal','activity')),
+			series_id TEXT NOT NULL DEFAULT '',
 			deleted_at INTEGER NOT NULL DEFAULT 0,
 			created_at INTEGER NOT NULL,
-			FOREIGN KEY(trip_id) REFERENCES trips(id) ON DELETE RESTRICT,
-			FOREIGN KEY(parent_event_id) REFERENCES events(id) ON DELETE RESTRICT
+			FOREIGN KEY(trip_id) REFERENCES trips(id) ON DELETE RESTRICT
 		)`,
 		`CREATE TABLE IF NOT EXISTS participations (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -848,46 +847,95 @@ func (s *Store) ListBillPayers(tripID int64) ([]Person, error) {
 }
 
 func (s *Store) CreateEvent(tripID int64, name, date, eventType string) (Event, error) {
-	return s.CreateEventWithParent(tripID, name, date, eventType, 0)
+	return s.CreateEventInSeries(tripID, name, date, eventType, "")
 }
 
-func (s *Store) CreateEventWithParent(tripID int64, name, date, eventType string, parentEventID int64) (Event, error) {
+func (s *Store) CreateDailyEvents(tripID int64, name, eventType, startDate, endDate string) ([]Event, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, errors.New("error.event_name_required")
+	}
+	start, err := time.Parse("2006-01-02", startDate)
+	if err != nil || endDate == "" {
+		return nil, errors.New("error.trip_dates_required")
+	}
+	end, err := time.Parse("2006-01-02", endDate)
+	if err != nil || end.Before(start) {
+		return nil, errors.New("error.trip_dates_required")
+	}
+	seriesID, err := randomToken()
+	if err != nil {
+		return nil, err
+	}
+
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return nil, err
+	}
+	events := make([]Event, 0)
+	for date := start; !date.After(end); date = date.AddDate(0, 0, 1) {
+		event, err := s.createEventInSeriesTx(
+			tx,
+			tripID,
+			name,
+			date.Format("2006-01-02"),
+			eventType,
+			seriesID,
+		)
+		if err != nil {
+			tx.Rollback()
+			return nil, err
+		}
+		events = append(events, event)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return events, nil
+}
+
+func (s *Store) CreateEventInSeries(tripID int64, name, date, eventType, seriesID string) (Event, error) {
 	name = strings.TrimSpace(name)
 	eventType = strings.TrimSpace(eventType)
 	if name == "" {
 		return Event{}, errors.New("error.event_name_required")
 	}
-	if eventType != "day" && eventType != "meal" && eventType != "activity" {
+	if eventType != "meal" && eventType != "activity" {
 		return Event{}, errors.New("error.event_type_invalid")
 	}
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return Event{}, err
 	}
-	result, err := tx.Exec(
-		`INSERT INTO events(trip_id, name, event_date, event_type, parent_event_id, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?)`,
-		tripID, name, date, eventType, nullableInt(parentEventID), nowUnix(),
-	)
+	event, err := s.createEventInSeriesTx(tx, tripID, name, date, eventType, seriesID)
 	if err != nil {
-		tx.Rollback()
-		return Event{}, err
-	}
-	id, err := result.LastInsertId()
-	if err != nil {
-		tx.Rollback()
-		return Event{}, err
-	}
-	event := Event{ID: id, TripID: tripID, Name: name, Date: date, Type: eventType, ParentEventID: parentEventID}
-	if err := s.auditTx(tx, tripID, "create", "event", id, nil, event); err != nil {
-		tx.Rollback()
-		return Event{}, err
-	}
-	if err := s.addDefaultParticipationsTx(tx, tripID, id, date); err != nil {
 		tx.Rollback()
 		return Event{}, err
 	}
 	if err := tx.Commit(); err != nil {
+		return Event{}, err
+	}
+	return event, nil
+}
+
+func (s *Store) createEventInSeriesTx(tx *sql.Tx, tripID int64, name, date, eventType, seriesID string) (Event, error) {
+	result, err := tx.Exec(
+		`INSERT INTO events(trip_id, name, event_date, event_type, series_id, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		tripID, name, date, eventType, seriesID, nowUnix(),
+	)
+	if err != nil {
+		return Event{}, err
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return Event{}, err
+	}
+	event := Event{ID: id, TripID: tripID, Name: name, Date: date, Type: eventType, SeriesID: seriesID}
+	if err := s.auditTx(tx, tripID, "create", "event", id, nil, event); err != nil {
+		return Event{}, err
+	}
+	if err := s.addDefaultParticipationsTx(tx, tripID, id, date); err != nil {
 		return Event{}, err
 	}
 	return event, nil
@@ -1011,7 +1059,7 @@ func (s *Store) addDefaultParticipationsTx(tx *sql.Tx, tripID, eventID int64, da
 
 func (s *Store) ListEvents(tripID int64) ([]Event, error) {
 	rows, err := s.DB.Query(
-		`SELECT id, trip_id, name, event_date, event_type, COALESCE(parent_event_id, 0), deleted_at
+		`SELECT id, trip_id, name, event_date, event_type, series_id, deleted_at
 		 FROM events WHERE trip_id = ? AND deleted_at = 0 ORDER BY event_date, id`,
 		tripID,
 	)
@@ -1028,7 +1076,7 @@ func (s *Store) ListEvents(tripID int64) ([]Event, error) {
 			&event.Name,
 			&event.Date,
 			&event.Type,
-			&event.ParentEventID,
+			&event.SeriesID,
 			&event.DeletedAt,
 		); err != nil {
 			return nil, err
@@ -1040,7 +1088,7 @@ func (s *Store) ListEvents(tripID int64) ([]Event, error) {
 
 func (s *Store) GetEvent(tripID, eventID int64) (Event, error) {
 	row := s.DB.QueryRow(
-		`SELECT id, trip_id, name, event_date, event_type, COALESCE(parent_event_id, 0), deleted_at
+		`SELECT id, trip_id, name, event_date, event_type, series_id, deleted_at
 		 FROM events WHERE trip_id = ? AND id = ?`,
 		tripID, eventID,
 	)
@@ -1051,7 +1099,7 @@ func (s *Store) GetEvent(tripID, eventID int64) (Event, error) {
 		&event.Name,
 		&event.Date,
 		&event.Type,
-		&event.ParentEventID,
+		&event.SeriesID,
 		&event.DeletedAt,
 	)
 	return event, err
@@ -1502,7 +1550,7 @@ func (s *Store) entitySnapshot(entityType string, entityID int64) (any, error) {
 		return person, err
 	case "event":
 		row := s.DB.QueryRow(
-			`SELECT id, trip_id, name, event_date, event_type, COALESCE(parent_event_id, 0), deleted_at FROM events WHERE id = ?`,
+			`SELECT id, trip_id, name, event_date, event_type, series_id, deleted_at FROM events WHERE id = ?`,
 			entityID,
 		)
 		var event Event
@@ -1512,7 +1560,7 @@ func (s *Store) entitySnapshot(entityType string, entityID int64) (any, error) {
 			&event.Name,
 			&event.Date,
 			&event.Type,
-			&event.ParentEventID,
+			&event.SeriesID,
 			&event.DeletedAt,
 		)
 		return event, err

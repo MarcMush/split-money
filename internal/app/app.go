@@ -34,7 +34,6 @@ type pageData struct {
 	Family          store.Family
 	People          []store.Person
 	Events          []store.Event
-	DayEvents       []store.Event
 	EventKind       string
 	DayGroups       []dayEventGroup
 	AttendanceDates []attendanceDate
@@ -821,31 +820,19 @@ func (a *App) eventsPage(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
+	groupsByDate := make(map[string]int)
 	groups := make([]dayEventGroup, 0)
-	dayByID := make(map[int64]store.Event)
 	for _, event := range events {
-		if event.Type == "day" && event.ParentEventID == 0 {
-			dayByID[event.ID] = event
-		}
-	}
-	for _, event := range events {
-		if event.Type == "day" && event.ParentEventID == 0 {
-			group := dayEventGroup{Day: event, Events: make([]store.Event, 0)}
-			for _, child := range events {
-				if child.ParentEventID == event.ID {
-					group.Events = append(group.Events, child)
-				}
-			}
-			groups = append(groups, group)
-		}
-	}
-	for _, event := range events {
-		if event.Type != "day" && event.ParentEventID == 0 {
+		groupIndex, ok := groupsByDate[event.Date]
+		if !ok {
+			groupIndex = len(groups)
+			groupsByDate[event.Date] = groupIndex
 			groups = append(groups, dayEventGroup{
-				Day:    store.Event{Name: event.Date, Date: event.Date, Type: "day"},
-				Events: []store.Event{event},
+				Day:    store.Event{Date: event.Date},
+				Events: []store.Event{},
 			})
 		}
+		groups[groupIndex].Events = append(groups[groupIndex].Events, event)
 	}
 	a.render(w, r, "events.html", pageData{Trip: trip, Events: events, DayGroups: groups})
 }
@@ -855,17 +842,6 @@ func (a *App) eventNewPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	events, err := a.store.ListEvents(trip.ID)
-	if err != nil {
-		a.serverError(w, r, err)
-		return
-	}
-	dayEvents := make([]store.Event, 0)
-	for _, event := range events {
-		if event.Type == "day" {
-			dayEvents = append(dayEvents, event)
-		}
-	}
 	kind := r.URL.Query().Get("kind")
 	if kind != "daily" {
 		kind = "event"
@@ -873,7 +849,6 @@ func (a *App) eventNewPage(w http.ResponseWriter, r *http.Request) {
 	a.render(w, r, "event_new.html", pageData{
 		Trip:      trip,
 		EventKind: kind,
-		DayEvents: dayEvents,
 	})
 }
 
@@ -882,18 +857,40 @@ func (a *App) createEvent(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	parentEventID, _ := strconv.ParseInt(r.FormValue("parent_event_id"), 10, 64)
 	eventType := r.FormValue("event_type")
 	if eventType == "daily" {
-		eventType = "day"
-		parentEventID = 0
+		events, err := a.store.CreateDailyEvents(
+			trip.ID,
+			r.FormValue("name"),
+			r.FormValue("daily_event_type"),
+			trip.StartDate,
+			trip.EndDate,
+		)
+		if err != nil {
+			a.render(w, r, "event_new.html", pageData{
+				Trip:      trip,
+				EventKind: "daily",
+				Error:     i18n.T(i18n.FromRequest(r), err.Error()),
+			})
+			return
+		}
+		if len(events) == 0 {
+			a.render(w, r, "event_new.html", pageData{
+				Trip:      trip,
+				EventKind: "daily",
+				Error:     i18n.T(i18n.FromRequest(r), "error.trip_dates_required"),
+			})
+			return
+		}
+		http.Redirect(w, r, localizedURL(r, "/t/"+trip.Token+"/events"), http.StatusSeeOther)
+		return
 	}
-	event, err := a.store.CreateEventWithParent(
+	event, err := a.store.CreateEventInSeries(
 		trip.ID,
 		r.FormValue("name"),
 		r.FormValue("event_date"),
 		eventType,
-		parentEventID,
+		"",
 	)
 	if err != nil {
 		a.serverError(w, r, err)

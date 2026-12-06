@@ -119,19 +119,27 @@ func TestDailyEventLinkAndDateDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	dayEvent, err := store.CreateEvent(trip.ID, "Monday", "2026-07-10", "day")
+	dailyEvents, err := store.CreateDailyEvents(
+		trip.ID,
+		"Breakfast",
+		"meal",
+		trip.StartDate,
+		trip.EndDate,
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	meal, err := store.CreateEventWithParent(trip.ID, "Dinner", "2026-07-10", "meal", dayEvent.ID)
-	if err != nil {
-		t.Fatal(err)
+	if len(dailyEvents) != 3 {
+		t.Fatalf("daily event count = %d, want 3", len(dailyEvents))
 	}
-	if meal.ParentEventID != dayEvent.ID {
-		t.Fatalf("meal parent = %d, want %d", meal.ParentEventID, dayEvent.ID)
+	seriesID := dailyEvents[0].SeriesID
+	for _, event := range dailyEvents {
+		if event.SeriesID == "" || event.SeriesID != seriesID {
+			t.Fatalf("daily event series mismatch: %#v", dailyEvents)
+		}
 	}
 
-	participations, err := store.ListParticipations(trip.ID, meal.ID)
+	participations, err := store.ListParticipations(trip.ID, dailyEvents[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,5 +163,21 @@ func TestDailyEventLinkAndDateDefaults(t *testing.T) {
 
 	if err := store.SetFamilyDateAttendance(trip.ID, together.ID, "2026-07-11", 3, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDailyEventsRequireTripDates(t *testing.T) {
+	store, err := Open(t.TempDir() + "/test.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	trip, err := store.CreateTrip("No dates", "", "", "EUR")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateDailyEvents(trip.ID, "Dinner", "meal", "", ""); err == nil {
+		t.Fatal("expected daily event creation without dates to fail")
 	}
 }
