@@ -86,6 +86,7 @@
   "families.name": "Nom de la famille",
   "families.payment_mode": "Mode de paiement",
   "families.people": "Personnes",
+  "families.empty_members": "Aucun membre nommé.",
   "families.person_name": "Nom de la personne",
   "families.add_person": "Ajouter une personne",
   "families.separate_members": "Chaque membre paie séparément",

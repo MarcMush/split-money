@@ -71,6 +71,7 @@ type attendanceGroup struct {
 	FamilyChecked     bool
 	FamilyMixed       bool
 	InitiallyExpanded bool
+	Summaries         []string
 }
 
 type eventAttendance struct {
@@ -204,6 +205,8 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /{lang}/t/{token}/families", a.familiesPage)
 	mux.HandleFunc("GET /{lang}/t/{token}/families/new", a.familyNewPage)
 	mux.HandleFunc("GET /{lang}/t/{token}/families/{id}/edit", a.familyEditPage)
+	mux.HandleFunc("GET /{lang}/t/{token}/families/{id}/attendance/edit", a.familyAttendanceEditPage)
+	mux.HandleFunc("GET /{lang}/t/{token}/families/{id}/members/edit", a.familyMembersEditPage)
 	mux.HandleFunc("POST /{lang}/t/{token}/families", a.createFamily)
 	mux.HandleFunc("POST /{lang}/t/{token}/families/{id}/update", a.updateFamily)
 	mux.HandleFunc("POST /{lang}/t/{token}/families/{id}/attendance", a.updateFamilyAttendance)
@@ -551,24 +554,62 @@ func (a *App) familyNewPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) familyEditPage(w http.ResponseWriter, r *http.Request) {
-	trip, ok := a.tripFromRequest(w, r)
+	trip, family, people, attendanceGroups, ok := a.familyEditData(w, r)
 	if !ok {
 		return
+	}
+	a.render(w, r, "family_edit.html", pageData{
+		Trip:             trip,
+		Family:           family,
+		People:           people,
+		AttendanceGroups: attendanceGroups,
+	})
+}
+
+func (a *App) familyAttendanceEditPage(w http.ResponseWriter, r *http.Request) {
+	trip, family, people, attendanceGroups, ok := a.familyEditData(w, r)
+	if !ok {
+		return
+	}
+	a.render(w, r, "family_attendance_edit.html", pageData{
+		Trip:             trip,
+		Family:           family,
+		People:           people,
+		AttendanceGroups: attendanceGroups,
+	})
+}
+
+func (a *App) familyMembersEditPage(w http.ResponseWriter, r *http.Request) {
+	trip, family, people, _, ok := a.familyEditData(w, r)
+	if !ok {
+		return
+	}
+	a.render(w, r, "family_members_edit.html", pageData{
+		Trip:   trip,
+		Family: family,
+		People: people,
+	})
+}
+
+func (a *App) familyEditData(w http.ResponseWriter, r *http.Request) (store.Trip, store.Family, []store.Person, []attendanceGroup, bool) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return store.Trip{}, store.Family{}, nil, nil, false
 	}
 	familyID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		a.notFound(w, r)
-		return
+		return store.Trip{}, store.Family{}, nil, nil, false
 	}
 	family, err := a.store.GetFamily(familyID)
 	if err != nil || family.TripID != trip.ID {
 		a.notFound(w, r)
-		return
+		return store.Trip{}, store.Family{}, nil, nil, false
 	}
 	people, err := a.store.ListNamedPeople(trip.ID)
 	if err != nil {
 		a.serverError(w, r, err)
-		return
+		return store.Trip{}, store.Family{}, nil, nil, false
 	}
 	familyPeople := make([]store.Person, 0)
 	for _, person := range people {
@@ -579,19 +620,14 @@ func (a *App) familyEditPage(w http.ResponseWriter, r *http.Request) {
 	events, err := a.store.ListEvents(trip.ID)
 	if err != nil {
 		a.serverError(w, r, err)
-		return
+		return store.Trip{}, store.Family{}, nil, nil, false
 	}
 	attendanceGroups, err := a.buildAttendanceGroups(trip.ID, family, familyPeople, events)
 	if err != nil {
 		a.serverError(w, r, err)
-		return
+		return store.Trip{}, store.Family{}, nil, nil, false
 	}
-	a.render(w, r, "family_edit.html", pageData{
-		Trip:             trip,
-		Family:           family,
-		People:           familyPeople,
-		AttendanceGroups: attendanceGroups,
-	})
+	return trip, family, familyPeople, attendanceGroups, true
 }
 
 func (a *App) buildAttendanceGroups(
@@ -655,6 +691,38 @@ func (a *App) buildAttendanceGroups(
 		groups[groupIndex].FamilyChecked = fullySelected && anySelected
 		groups[groupIndex].FamilyMixed = anySelected && !fullySelected
 		groups[groupIndex].InitiallyExpanded = anySelected
+		if family.PaymentMode == "together" {
+			names := make([]string, 0)
+			for _, event := range groups[groupIndex].Events {
+				if event.FamilyChecked {
+					names = append(names, event.Event.Name+" ("+formatWeight(event.TogetherWeight)+")")
+				}
+			}
+			summary := strings.Join(names, ", ")
+			if summary == "" {
+				summary = "—"
+			}
+			groups[groupIndex].Summaries = []string{summary}
+		} else {
+			for _, person := range people {
+				names := make([]string, 0)
+				for _, event := range groups[groupIndex].Events {
+					for _, attendance := range event.PersonAttendance {
+						if attendance.Person.ID == person.ID && attendance.Checked {
+							names = append(names, event.Event.Name)
+						}
+					}
+				}
+				eventsSummary := strings.Join(names, ", ")
+				if eventsSummary == "" {
+					eventsSummary = "—"
+				}
+				groups[groupIndex].Summaries = append(
+					groups[groupIndex].Summaries,
+					person.Name+": "+eventsSummary,
+				)
+			}
+		}
 	}
 	return groups, nil
 }
@@ -786,7 +854,7 @@ func (a *App) updateFamilyAttendance(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	http.Redirect(w, r, localizedURL(r, fmt.Sprintf("/t/%s/families/%d/edit", trip.Token, familyID)), http.StatusSeeOther)
+	http.Redirect(w, r, localizedURL(r, fmt.Sprintf("/t/%s/families/%d/attendance/edit", trip.Token, familyID)), http.StatusSeeOther)
 }
 
 func (a *App) deleteFamily(w http.ResponseWriter, r *http.Request) {
@@ -832,7 +900,7 @@ func (a *App) createPerson(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, localizedURL(r, fmt.Sprintf("/t/%s/families/%d/edit", trip.Token, familyID)), http.StatusSeeOther)
+	http.Redirect(w, r, localizedURL(r, fmt.Sprintf("/t/%s/families/%d/members/edit", trip.Token, familyID)), http.StatusSeeOther)
 }
 
 func (a *App) updatePerson(w http.ResponseWriter, r *http.Request) {
@@ -866,7 +934,7 @@ func (a *App) updatePerson(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, localizedURL(r, fmt.Sprintf("/t/%s/families/%d/edit", trip.Token, person.FamilyID)), http.StatusSeeOther)
+	http.Redirect(w, r, localizedURL(r, fmt.Sprintf("/t/%s/families/%d/members/edit", trip.Token, person.FamilyID)), http.StatusSeeOther)
 }
 
 func (a *App) deletePerson(w http.ResponseWriter, r *http.Request) {
@@ -888,7 +956,7 @@ func (a *App) deletePerson(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, localizedURL(r, fmt.Sprintf("/t/%s/families/%d/edit", trip.Token, person.FamilyID)), http.StatusSeeOther)
+	http.Redirect(w, r, localizedURL(r, fmt.Sprintf("/t/%s/families/%d/members/edit", trip.Token, person.FamilyID)), http.StatusSeeOther)
 }
 
 func (a *App) eventsPage(w http.ResponseWriter, r *http.Request) {

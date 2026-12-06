@@ -1,0 +1,64 @@
+{{define "family_attendance_edit.html"}}
+{{template "layout" .}}
+{{end}}
+
+{{define "family_attendance_edit_content"}}
+<div class="page-heading">
+  <h1>{{t .Language "common.edit"}} {{t .Language "families.attendance"}}</h1>
+  <a href="/{{.Language}}/t/{{.Trip.Token}}/families/{{.Family.ID}}/edit">{{t .Language "common.cancel"}}</a>
+</div>
+
+<section class="card">
+  {{if .AttendanceGroups}}
+  <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/families/{{.Family.ID}}/attendance" data-family-attendance>
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="attendance-table-wrap">
+      <table class="attendance-table">
+        {{if eq .Family.PaymentMode "separate"}}
+        <thead><tr><th></th><th>{{t .Language "families.all"}}</th>{{range .People}}<th>{{.Name}}</th>{{end}}</tr></thead>
+        {{else}}
+        <thead><tr><th></th><th>{{t .Language "families.all"}}</th><th>{{t .Language "participation.weight"}}</th></tr></thead>
+        {{end}}
+        <tbody>
+          <tr class="attendance-all-row">
+            <th>{{t .Language "families.all_days"}}</th>
+            <td><input type="checkbox" data-attendance-all></td>
+            {{if eq .Family.PaymentMode "separate"}}{{range .People}}<td><input type="checkbox" data-attendance-member-all="{{.ID}}"></td>{{end}}{{else}}<td></td>{{end}}
+          </tr>
+        </tbody>
+        {{range .AttendanceGroups}}
+        {{$group := .}}
+        <tbody data-attendance-day {{if not .InitiallyExpanded}}class="collapsed"{{end}}>
+          <tr class="attendance-day">
+            <th>
+              <button type="button" class="event-picker-label" data-attendance-day-toggle aria-expanded="{{.InitiallyExpanded}}">
+                {{.Date}}<span class="event-picker-expand" aria-hidden="true"><span></span></span>
+              </button>
+            </th>
+            <td><input type="checkbox" data-attendance-day-select {{if .FamilyChecked}}checked{{end}} {{if .FamilyMixed}}data-mixed="true"{{end}}></td>
+            {{if eq $.Family.PaymentMode "separate"}}{{range $.People}}<td><input type="checkbox" data-attendance-day-member="{{.ID}}" aria-label="{{.Name}} - {{$group.Date}}"></td>{{end}}{{else}}<td></td>{{end}}
+          </tr>
+          {{range .Events}}
+          {{$event := .}}
+          <tr>
+            <td>{{.Event.Name}}</td>
+            {{if eq $.Family.PaymentMode "together"}}
+            <td><input type="checkbox" name="family_event_{{.Event.ID}}" {{if .FamilyChecked}}checked{{end}} data-together-event="{{.Event.ID}}"></td>
+            <td><input name="family_weight_{{.Event.ID}}" inputmode="decimal" value="{{weight .TogetherWeight}}" {{if not .FamilyChecked}}disabled{{end}}></td>
+            {{else}}
+            <td><input type="checkbox" {{if .FamilyChecked}}checked{{end}} {{if .FamilyMixed}}data-mixed="true"{{end}} data-family-event="{{.Event.ID}}"></td>
+            {{range .PersonAttendance}}<td><input type="checkbox" name="person_{{.Person.ID}}_event_{{$event.Event.ID}}" {{if .Checked}}checked{{end}} data-person-event="{{$event.Event.ID}}" data-person-id="{{.Person.ID}}"></td>{{end}}
+            {{end}}
+          </tr>
+          {{end}}
+        </tbody>
+        {{end}}
+      </table>
+    </div>
+    <button type="submit">{{t .Language "common.save"}}</button>
+  </form>
+  {{else}}
+  <p>{{t .Language "events.empty"}}</p>
+  {{end}}
+</section>
+{{end}}

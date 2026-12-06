@@ -8,15 +8,8 @@
   <a href="/{{.Language}}/t/{{.Trip.Token}}/families">{{t .Language "common.cancel"}}</a>
 </div>
 
-<section class="card">
-  <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/families/{{.Family.ID}}/delete" onsubmit="return confirm('{{t .Language "confirm.delete_family"}}')">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <button class="danger" type="submit">{{t .Language "common.delete"}}</button>
-  </form>
-</section>
-
-<section class="card">
-  <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/families/{{.Family.ID}}/update">
+<section class="card compact-form-card">
+  <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/families/{{.Family.ID}}/update" class="form-grid">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <label>{{t .Language "families.name"}}
       <input name="name" value="{{.Family.Name}}" required>
@@ -27,8 +20,6 @@
     <label>{{t .Language "families.departure_date"}}
       <input name="departure_date" type="date" value="{{.Family.DepartureDate}}">
     </label>
-    <p><strong>{{t .Language "families.payment_mode"}}:</strong> {{familyMode .Language .Family.PaymentMode}}</p>
-
     {{if eq .Family.PaymentMode "together"}}
     <label>{{t .Language "families.member_count"}}
       <input name="member_count" type="number" min="1" max="1000" value="{{.Family.MemberCount}}">
@@ -38,154 +29,50 @@
   </form>
 </section>
 
-<section class="card">
-  <h2>{{t .Language "families.attendance"}}</h2>
+<section class="card summary-card">
+  <div class="card-heading">
+    <h2>{{t .Language "families.attendance"}}</h2>
+    <a class="button secondary" href="/{{.Language}}/t/{{.Trip.Token}}/families/{{.Family.ID}}/attendance/edit">{{t .Language "common.edit"}}</a>
+  </div>
   {{if .AttendanceGroups}}
-  <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/families/{{.Family.ID}}/attendance" data-family-attendance>
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <div class="attendance-table-wrap">
-      <table class="attendance-table">
-        {{if eq .Family.PaymentMode "separate"}}
-        <thead>
-          <tr>
-            <th></th>
-            <th>{{t .Language "families.all"}}</th>
-            {{range .People}}<th>{{.Name}}</th>{{end}}
-          </tr>
-        </thead>
-        {{else}}
-        <thead>
-          <tr>
-            <th></th>
-            <th>{{t .Language "families.all"}}</th>
-            <th>{{t .Language "participation.weight"}}</th>
-          </tr>
-        </thead>
-        {{end}}
-        <tbody>
-          <tr class="attendance-all-row">
-            <th>{{t .Language "families.all_days"}}</th>
-            {{if eq .Family.PaymentMode "separate"}}
-              <td><input type="checkbox" data-attendance-all></td>
-              {{range .People}}
-                <td><input type="checkbox" data-attendance-member-all="{{.ID}}"></td>
-              {{end}}
-            {{else}}
-              <td><input type="checkbox" data-attendance-all></td>
-              <td></td>
-            {{end}}
-          </tr>
-        </tbody>
-        {{range .AttendanceGroups}}
-        {{$group := .}}
-        <tbody data-attendance-day {{if not .InitiallyExpanded}}class="collapsed"{{end}}>
-          <tr class="attendance-day">
-            <th>
-              <button type="button" class="event-picker-label" data-attendance-day-toggle aria-expanded="{{.InitiallyExpanded}}">
-                {{.Date}}
-                <span class="event-picker-expand" aria-hidden="true"><span></span></span>
-              </button>
-            </th>
-            {{if eq $.Family.PaymentMode "separate"}}
-              <td>
-                <input type="checkbox"
-                       data-attendance-day-select
-                       {{if .FamilyChecked}}checked{{end}}
-                       {{if .FamilyMixed}}data-mixed="true"{{end}}
-                       aria-label="{{t $.Language "families.select_day"}} {{.Date}}">
-              </td>
-              {{range $.People}}
-                <td>
-                  <input type="checkbox"
-                         data-attendance-day-member="{{.ID}}"
-                         aria-label="{{.Name}} - {{$group.Date}}">
-                </td>
-              {{end}}
-            {{else}}
-              <td>
-                <input type="checkbox"
-                       data-attendance-day-select
-                       {{if .FamilyChecked}}checked{{end}}
-                       {{if .FamilyMixed}}data-mixed="true"{{end}}
-                       aria-label="{{t $.Language "families.select_day"}} {{.Date}}">
-              </td>
-              <td></td>
-            {{end}}
-          </tr>
-          {{range .Events}}
-          {{$event := .}}
-          <tr>
-            <td>{{.Event.Name}}</td>
-            {{if eq $.Family.PaymentMode "together"}}
-            <td><input type="checkbox" name="family_event_{{.Event.ID}}" {{if .FamilyChecked}}checked{{end}} data-together-event="{{.Event.ID}}"></td>
-            <td><input name="family_weight_{{.Event.ID}}" inputmode="decimal" value="{{weight .TogetherWeight}}" {{if not .FamilyChecked}}disabled{{end}}></td>
-            {{else}}
-            <td>
-              <input type="checkbox"
-                     {{if .FamilyChecked}}checked{{end}}
-                     {{if .FamilyMixed}}data-mixed="true"{{end}}
-                     data-family-event="{{.Event.ID}}">
-            </td>
-            {{range .PersonAttendance}}
-            <td><input type="checkbox" name="person_{{.Person.ID}}_event_{{$event.Event.ID}}" {{if .Checked}}checked{{end}} data-person-event="{{$event.Event.ID}}" data-person-id="{{.Person.ID}}"></td>
-            {{end}}
-            {{end}}
-          </tr>
-          {{end}}
-        </tbody>
-        {{end}}
-      </table>
-    </div>
-    <button type="submit">{{t .Language "families.save_attendance"}}</button>
-  </form>
+    <ul class="compact-summary">
+      {{range .AttendanceGroups}}
+        <li>
+          <strong>{{.Date}}</strong>
+          {{range .Summaries}}<span>{{.}}</span>{{end}}
+        </li>
+      {{end}}
+    </ul>
   {{else}}
-  <p>{{t .Language "events.empty"}}</p>
+    <p>{{t .Language "events.empty"}}</p>
   {{end}}
 </section>
 
 {{if eq .Family.PaymentMode "separate"}}
-<section class="card">
-  <h2>{{t .Language "families.people"}}</h2>
-  {{range .People}}
-  <form method="post" action="/{{$.Language}}/t/{{$.Trip.Token}}/people/{{.ID}}/update" class="member-row">
-    <input type="hidden" name="csrf" value="{{$.CSRF}}">
-    <label>{{t $.Language "families.person_name"}}
-      <input name="name" value="{{.Name}}" required>
-    </label>
-    <label>{{t $.Language "participation.weight"}}
-      <input name="default_weight" inputmode="decimal" value="{{weight .DefaultWeightMicro}}">
-    </label>
-    <label>{{t $.Language "families.arrival_date"}}
-      <input name="arrival_date" type="date" value="{{.ArrivalDate}}">
-    </label>
-    <label>{{t $.Language "families.departure_date"}}
-      <input name="departure_date" type="date" value="{{.DepartureDate}}">
-    </label>
-    <button type="submit">{{t $.Language "common.save"}}</button>
-  </form>
-  <form method="post" action="/{{$.Language}}/t/{{$.Trip.Token}}/people/{{.ID}}/delete" onsubmit="return confirm('{{t $.Language "confirm.delete_person"}}')">
-    <input type="hidden" name="csrf" value="{{$.CSRF}}">
-    <button class="link danger" type="submit">{{t $.Language "common.delete"}}</button>
-  </form>
+<section class="card summary-card">
+  <div class="card-heading">
+    <h2>{{t .Language "families.people"}}</h2>
+    <a class="button secondary" href="/{{.Language}}/t/{{.Trip.Token}}/families/{{.Family.ID}}/members/edit">{{t .Language "common.edit"}}</a>
+  </div>
+  {{if .People}}
+    <ul class="compact-summary member-summary">
+      {{range .People}}
+        <li>
+          <strong>{{.Name}}</strong>
+          <span>{{weight .DefaultWeightMicro}} {{t $.Language "participation.weight"}}</span>
+          {{if .ArrivalDate}}<span>{{.ArrivalDate}}</span>{{end}}
+          {{if .DepartureDate}}<span>→ {{.DepartureDate}}</span>{{end}}
+        </li>
+      {{end}}
+    </ul>
+  {{else}}
+    <p>{{t .Language "families.empty_members"}}</p>
   {{end}}
-
-  <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/people" class="member-row">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <input type="hidden" name="family_id" value="{{.Family.ID}}">
-    <label>{{t .Language "families.person_name"}}
-      <input name="name" required>
-    </label>
-    <label>{{t .Language "participation.weight"}}
-      <input name="default_weight" inputmode="decimal" value="1">
-    </label>
-    <label>{{t .Language "families.arrival_date"}}
-      <input name="arrival_date" type="date" value="{{.Family.ArrivalDate}}">
-    </label>
-    <label>{{t .Language "families.departure_date"}}
-      <input name="departure_date" type="date" value="{{.Family.DepartureDate}}">
-    </label>
-    <button type="submit">{{t .Language "families.add_person"}}</button>
-  </form>
 </section>
 {{end}}
+
+<form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/families/{{.Family.ID}}/delete" onsubmit="return confirm('{{t .Language "confirm.delete_family"}}')">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <button class="link danger" type="submit">{{t .Language "common.delete"}}</button>
+</form>
 {{end}}
