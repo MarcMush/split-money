@@ -86,14 +86,16 @@ type AttendanceDefault struct {
 }
 
 type Bill struct {
-	ID            int64
-	TripID        int64
-	Description   string
-	BillDate      string
-	PayerPersonID int64
-	AmountCents   int64
-	Note          string
-	DeletedAt     int64
+	ID              int64
+	TripID          int64
+	Description     string
+	BillDate        string
+	PayerPersonID   int64
+	AmountMode      string
+	UnitAmountCents int64
+	AmountCents     int64
+	Note            string
+	DeletedAt       int64
 }
 
 type BillEvent struct {
@@ -298,6 +300,8 @@ func (s *Store) initializeSchema() error {
 			description TEXT NOT NULL,
 			bill_date TEXT NOT NULL,
 			payer_person_id INTEGER NOT NULL,
+			amount_mode TEXT NOT NULL DEFAULT 'total' CHECK(amount_mode IN ('total','per_part')),
+			unit_amount_cents INTEGER NOT NULL DEFAULT 0,
 			amount_cents INTEGER NOT NULL CHECK(amount_cents >= 0),
 			note TEXT NOT NULL DEFAULT '',
 			deleted_at INTEGER NOT NULL DEFAULT 0,
@@ -1481,7 +1485,15 @@ func (s *Store) ListParticipationsForEvents(tripID int64, eventIDs []int64) ([]P
 	return participations, rows.Err()
 }
 
-func (s *Store) CreateBill(tripID int64, description, billDate string, payerPersonID, amountCents int64, note string, eventIDs []int64) (Bill, error) {
+func (s *Store) CreateBill(
+	tripID int64,
+	description, billDate string,
+	payerPersonID, amountCents int64,
+	amountMode string,
+	unitAmountCents int64,
+	note string,
+	eventIDs []int64,
+) (Bill, error) {
 	description = strings.TrimSpace(description)
 	note = strings.TrimSpace(note)
 	if description == "" {
@@ -1493,6 +1505,9 @@ func (s *Store) CreateBill(tripID int64, description, billDate string, payerPers
 	if amountCents <= 0 {
 		return Bill{}, errors.New("error.amount_must_be_positive")
 	}
+	if amountMode != "total" && amountMode != "per_part" {
+		return Bill{}, errors.New("error.bill_amount_mode_invalid")
+	}
 	if len(eventIDs) == 0 {
 		return Bill{}, errors.New("error.select_event")
 	}
@@ -1502,9 +1517,12 @@ func (s *Store) CreateBill(tripID int64, description, billDate string, payerPers
 		return Bill{}, err
 	}
 	result, err := tx.Exec(
-		`INSERT INTO bills(trip_id, description, bill_date, payer_person_id, amount_cents, note, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		tripID, description, billDate, payerPersonID, amountCents, note, nowUnix(),
+		`INSERT INTO bills(
+			trip_id, description, bill_date, payer_person_id,
+			amount_mode, unit_amount_cents, amount_cents, note, created_at
+		 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		tripID, description, billDate, payerPersonID,
+		amountMode, unitAmountCents, amountCents, note, nowUnix(),
 	)
 	if err != nil {
 		tx.Rollback()
@@ -1522,13 +1540,15 @@ func (s *Store) CreateBill(tripID int64, description, billDate string, payerPers
 		}
 	}
 	bill := Bill{
-		ID:            id,
-		TripID:        tripID,
-		Description:   description,
-		BillDate:      billDate,
-		PayerPersonID: payerPersonID,
-		AmountCents:   amountCents,
-		Note:          note,
+		ID:              id,
+		TripID:          tripID,
+		Description:     description,
+		BillDate:        billDate,
+		PayerPersonID:   payerPersonID,
+		AmountMode:      amountMode,
+		UnitAmountCents: unitAmountCents,
+		AmountCents:     amountCents,
+		Note:            note,
 	}
 	if err := s.auditTx(tx, tripID, "create", "bill", id, nil, bill); err != nil {
 		tx.Rollback()
@@ -1542,7 +1562,8 @@ func (s *Store) CreateBill(tripID int64, description, billDate string, payerPers
 
 func (s *Store) ListBills(tripID int64) ([]Bill, error) {
 	rows, err := s.DB.Query(
-		`SELECT id, trip_id, description, bill_date, payer_person_id, amount_cents, note, deleted_at
+		`SELECT id, trip_id, description, bill_date, payer_person_id,
+		        amount_mode, unit_amount_cents, amount_cents, note, deleted_at
 		 FROM bills WHERE trip_id = ? AND deleted_at = 0 ORDER BY bill_date DESC, id DESC`,
 		tripID,
 	)
@@ -1559,6 +1580,8 @@ func (s *Store) ListBills(tripID int64) ([]Bill, error) {
 			&bill.Description,
 			&bill.BillDate,
 			&bill.PayerPersonID,
+			&bill.AmountMode,
+			&bill.UnitAmountCents,
 			&bill.AmountCents,
 			&bill.Note,
 			&bill.DeletedAt,
@@ -1572,7 +1595,8 @@ func (s *Store) ListBills(tripID int64) ([]Bill, error) {
 
 func (s *Store) GetBill(tripID, billID int64) (Bill, error) {
 	row := s.DB.QueryRow(
-		`SELECT id, trip_id, description, bill_date, payer_person_id, amount_cents, note, deleted_at
+		`SELECT id, trip_id, description, bill_date, payer_person_id,
+		        amount_mode, unit_amount_cents, amount_cents, note, deleted_at
 		 FROM bills WHERE trip_id = ? AND id = ?`,
 		tripID, billID,
 	)
@@ -1583,6 +1607,8 @@ func (s *Store) GetBill(tripID, billID int64) (Bill, error) {
 		&bill.Description,
 		&bill.BillDate,
 		&bill.PayerPersonID,
+		&bill.AmountMode,
+		&bill.UnitAmountCents,
 		&bill.AmountCents,
 		&bill.Note,
 		&bill.DeletedAt,
@@ -1684,11 +1710,17 @@ func (s *Store) entitySnapshot(entityType string, entityID int64) (any, error) {
 		return scanEvent(row)
 	case "bill":
 		row := s.DB.QueryRow(
-			`SELECT id, trip_id, description, bill_date, payer_person_id, amount_cents, note, deleted_at FROM bills WHERE id = ?`,
+			`SELECT id, trip_id, description, bill_date, payer_person_id,
+			        amount_mode, unit_amount_cents, amount_cents, note, deleted_at
+			 FROM bills WHERE id = ?`,
 			entityID,
 		)
 		var bill Bill
-		err := row.Scan(&bill.ID, &bill.TripID, &bill.Description, &bill.BillDate, &bill.PayerPersonID, &bill.AmountCents, &bill.Note, &bill.DeletedAt)
+		err := row.Scan(
+			&bill.ID, &bill.TripID, &bill.Description, &bill.BillDate,
+			&bill.PayerPersonID, &bill.AmountMode, &bill.UnitAmountCents,
+			&bill.AmountCents, &bill.Note, &bill.DeletedAt,
+		)
 		return bill, err
 	case "trip":
 		return s.getTripByID(entityID)

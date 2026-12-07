@@ -15,6 +15,12 @@
     <label>{{t .Language "bills.description"}}
       <input name="description" required placeholder="{{t .Language "bills.placeholder"}}">
     </label>
+    <label>{{t .Language "bills.amount_mode"}}
+      <select name="amount_mode">
+        <option value="total">{{t .Language "bills.total_amount"}}</option>
+        <option value="per_part">{{t .Language "bills.price_per_part"}}</option>
+      </select>
+    </label>
     <label>{{t .Language "bills.amount"}} ({{.Trip.Currency}})
       <input name="amount" inputmode="decimal" required placeholder="{{t .Language "bills.amount_placeholder"}}">
     </label>

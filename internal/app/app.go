@@ -1289,12 +1289,35 @@ func (a *App) createBill(w http.ResponseWriter, r *http.Request) {
 			eventIDs = append(eventIDs, eventID)
 		}
 	}
+	amountMode := r.FormValue("amount_mode")
+	unitAmountCents := int64(0)
+	if amountMode == "per_part" {
+		unitAmountCents = amountCents
+		participations, err := a.store.ListParticipationsForEvents(trip.ID, eventIDs)
+		if err != nil {
+			a.serverError(w, r, err)
+			return
+		}
+		totalParts := int64(0)
+		for _, participation := range participations {
+			totalParts += participation.WeightMicro
+		}
+		amountCents = roundPartsCents(unitAmountCents, totalParts)
+		if amountCents <= 0 {
+			a.serverError(w, r, errors.New("error.amount_must_be_positive"))
+			return
+		}
+	} else {
+		amountMode = "total"
+	}
 	if _, err := a.store.CreateBill(
 		trip.ID,
 		r.FormValue("description"),
 		r.FormValue("bill_date"),
 		payerID,
 		amountCents,
+		amountMode,
+		unitAmountCents,
 		r.FormValue("note"),
 		eventIDs,
 	); err != nil {
@@ -1302,6 +1325,15 @@ func (a *App) createBill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, localizedURL(r, "/t/"+trip.Token+"/bills"), http.StatusSeeOther)
+}
+
+func roundPartsCents(pricePerPartCents, totalPartsMicro int64) int64 {
+	numerator := pricePerPartCents * totalPartsMicro
+	rounded := numerator / 1000000
+	if numerator%1000000 >= 500000 {
+		rounded++
+	}
+	return rounded
 }
 
 func (a *App) deleteBill(w http.ResponseWriter, r *http.Request) {
