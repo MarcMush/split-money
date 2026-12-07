@@ -89,7 +89,14 @@ type personAttendance struct {
 
 type dayEventGroup struct {
 	Date   string
-	Events []store.Event
+	Events []eventSummary
+}
+
+type eventSummary struct {
+	Event        store.Event
+	AmountCents  int64
+	PartsMicro   int64
+	PerPartCents int64
 }
 
 type eventPicker struct {
@@ -955,21 +962,74 @@ func (a *App) eventsPage(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
+	summaries, err := a.buildEventSummaries(trip.ID, events)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
 	groupsByDate := make(map[string]int)
 	groups := make([]dayEventGroup, 0)
-	for _, event := range events {
-		groupIndex, ok := groupsByDate[event.Date]
+	for _, summary := range summaries {
+		groupIndex, ok := groupsByDate[summary.Event.Date]
 		if !ok {
 			groupIndex = len(groups)
-			groupsByDate[event.Date] = groupIndex
+			groupsByDate[summary.Event.Date] = groupIndex
 			groups = append(groups, dayEventGroup{
-				Date:   event.Date,
-				Events: []store.Event{},
+				Date:   summary.Event.Date,
+				Events: []eventSummary{},
 			})
 		}
-		groups[groupIndex].Events = append(groups[groupIndex].Events, event)
+		groups[groupIndex].Events = append(groups[groupIndex].Events, summary)
 	}
 	a.render(w, r, "events.html", pageData{Trip: trip, Events: events, DayGroups: groups})
+}
+
+func (a *App) buildEventSummaries(tripID int64, events []store.Event) ([]eventSummary, error) {
+	partsByEvent := make(map[int64]int64, len(events))
+	for _, event := range events {
+		participations, err := a.store.ListParticipations(tripID, event.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, participation := range participations {
+			partsByEvent[event.ID] += participation.WeightMicro
+		}
+	}
+
+	amountByEvent := make(map[int64]int64)
+	bills, err := a.store.ListBills(tripID)
+	if err != nil {
+		return nil, err
+	}
+	for _, bill := range bills {
+		eventIDs, err := a.store.ListBillEvents(tripID, bill.ID)
+		if err != nil {
+			return nil, err
+		}
+		shares := make([]split.Share, 0, len(eventIDs))
+		for _, eventID := range eventIDs {
+			shares = append(shares, split.Share{ID: eventID, Weight: partsByEvent[eventID]})
+		}
+		for _, allocation := range split.AllocateCents(bill.AmountCents, shares) {
+			amountByEvent[allocation.ID] += allocation.Cents
+		}
+	}
+
+	summaries := make([]eventSummary, 0, len(events))
+	for _, event := range events {
+		parts := partsByEvent[event.ID]
+		perPart := int64(0)
+		if parts > 0 {
+			perPart = (amountByEvent[event.ID]*1000000 + parts/2) / parts
+		}
+		summaries = append(summaries, eventSummary{
+			Event:        event,
+			AmountCents:  amountByEvent[event.ID],
+			PartsMicro:   parts,
+			PerPartCents: perPart,
+		})
+	}
+	return summaries, nil
 }
 
 func (a *App) eventNewPage(w http.ResponseWriter, r *http.Request) {

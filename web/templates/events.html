@@ -18,20 +18,18 @@
     <h2>{{.Date}}</h2>
   </div>
   {{if .Events}}
-  <ul class="event-list">
-  {{range .Events}}
-    <li>
-      <!-- <form method="post" action="/{{$.Language}}/t/{{$.Trip.Token}}/events/{{.ID}}/delete" onsubmit="return confirm('{{t $.Language "confirm.delete_event"}}')"> -->
-        <a href="/{{$.Language}}/t/{{$.Trip.Token}}/events/{{.ID}}">{{.Name}}</a>
-        <!-- &nbsp;
-        <small>{{eventType $.Language .Type}}</small>
-        &nbsp;
-        <input type="hidden" name="csrf" value="{{$.CSRF}}">
-        <button class="link danger" type="submit">{{t $.Language "common.delete"}}</button>
-      </form> -->
-    </li>
-  {{end}}
-  </ul>
+  <table class="event-summary-table">
+    <tbody>
+    {{range .Events}}
+      <tr>
+        <td><a href="/{{$.Language}}/t/{{$.Trip.Token}}/events/{{.Event.ID}}">{{.Event.Name}}</a></td>
+        <td class="event-summary-amount">{{money $.Language $.Trip.Currency .AmountCents}}</td>
+        <td>{{weight .PartsMicro}} {{t $.Language "events.participants"}}</td>
+        <td class="event-summary-rate">{{money $.Language $.Trip.Currency .PerPartCents}} / {{t $.Language "participation.part"}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
   {{else}}
   <p>{{t $.Language "events.empty"}}</p>
   {{end}}

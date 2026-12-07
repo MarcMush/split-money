@@ -43,3 +43,63 @@ func TestSeparateFamilySummaryUsesParts(t *testing.T) {
 		t.Fatalf("summary = %q, want Breakfast (2.5)", got)
 	}
 }
+
+func TestBuildEventSummaries(t *testing.T) {
+	database, err := store.Open(t.TempDir() + "/test.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	trip, err := database.CreateTrip("Summary", "2026-07-10", "2026-07-10", "EUR")
+	if err != nil {
+		t.Fatal(err)
+	}
+	family, err := database.CreateFamily(trip.ID, "Dupont", "separate", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	person, err := database.CreatePerson(trip.ID, family.ID, "Alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	event, err := database.CreateEvent(trip.ID, "Dinner", "2026-07-10", "meal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.SetFamilyEventAttendance(
+		trip.ID, family.ID, event.ID, 0, []int64{person.ID},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.CreateBill(
+		trip.ID,
+		"Food",
+		"2026-07-10",
+		person.ID,
+		1000,
+		"total",
+		0,
+		"",
+		[]int64{event.ID},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	application, err := New(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summaries, err := application.buildEventSummaries(trip.ID, []store.Event{event})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(summaries) != 1 {
+		t.Fatalf("summary count = %d, want 1", len(summaries))
+	}
+	if summaries[0].AmountCents != 1000 ||
+		summaries[0].PartsMicro != 1000000 ||
+		summaries[0].PerPartCents != 1000 {
+		t.Fatalf("summary = %#v", summaries[0])
+	}
+}

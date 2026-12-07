@@ -129,6 +129,7 @@
   "events.type": "Type",
   "events.empty": "No events yet.",
   "events.add_daily": "Add daily event",
+  "events.participants": "participants",
   "error.event_dates_required": "Define the daily event start and end dates.",
   "event.delete": "Delete event",
   "participation.title": "Participation",
