@@ -3,6 +3,8 @@
 Split Money is a small, open-source web app for sharing bills across families on
 multi-day holidays.
 
+This was completely vibe-coded, use at your own risk.
+
 ## Features
 
 - Shared trip links with no accounts or permissions
