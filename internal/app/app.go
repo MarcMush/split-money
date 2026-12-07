@@ -1144,15 +1144,22 @@ func (a *App) eventPage(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	summaries, err := a.buildEventSummaries(trip.ID, []store.Event{event})
-	if err != nil {
-		a.serverError(w, r, err)
-		return
-	}
 	eventBills, err := a.buildEventBills(trip.ID, event.ID)
 	if err != nil {
 		a.serverError(w, r, err)
 		return
+	}
+	parts := int64(0)
+	for _, participation := range participations {
+		parts += participation.WeightMicro
+	}
+	amount := int64(0)
+	for _, bill := range eventBills {
+		amount += bill.AmountCents
+	}
+	perPart := int64(0)
+	if parts > 0 {
+		perPart = (amount*1000000 + parts/2) / parts
 	}
 	personWeights := make(map[int64]int64)
 	familyWeights := make(map[int64]int64)
@@ -1190,8 +1197,13 @@ func (a *App) eventPage(w http.ResponseWriter, r *http.Request) {
 		FamilyWeights: familyWeights,
 		FamilyChecked: familyChecked,
 		FamilyMixed:   familyMixed,
-		EventSummary:  summaries[0],
-		EventBills:    eventBills,
+		EventSummary: eventSummary{
+			Event:        event,
+			AmountCents:  amount,
+			PartsMicro:   parts,
+			PerPartCents: perPart,
+		},
+		EventBills: eventBills,
 	})
 }
 
@@ -1200,15 +1212,6 @@ func (a *App) buildEventBills(tripID, eventID int64) ([]eventBillView, error) {
 	if err != nil {
 		return nil, err
 	}
-	participations, err := a.store.ListParticipations(tripID, eventID)
-	if err != nil {
-		return nil, err
-	}
-	parts := int64(0)
-	for _, participation := range participations {
-		parts += participation.WeightMicro
-	}
-
 	views := make([]eventBillView, 0)
 	for _, bill := range bills {
 		eventIDs, err := a.store.ListBillEvents(tripID, bill.ID)
