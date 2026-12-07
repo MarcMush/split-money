@@ -14,16 +14,17 @@
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     {{if eq .EventKind "daily"}}
       <input type="hidden" name="event_type" value="daily">
-      {{if and .Trip.StartDate .Trip.EndDate}}
-        <p>{{t .Language "events.daily_range"}} {{.Trip.StartDate}} {{t .Language "dashboard.to"}} {{.Trip.EndDate}}</p>
-      {{else}}
-        <p class="error">{{t .Language "error.trip_dates_required"}}</p>
-      {{end}}
       <label>{{t .Language "events.type"}}
         <select name="daily_event_type">
           <option value="meal">{{t .Language "event.meal"}}</option>
           <option value="activity">{{t .Language "event.activity"}}</option>
         </select>
+      </label>
+      <label>{{t .Language "trip.start_date"}}
+        <input name="start_date" type="date" value="{{.Trip.StartDate}}" required>
+      </label>
+      <label>{{t .Language "trip.end_date"}}
+        <input name="end_date" type="date" value="{{.Trip.EndDate}}" required>
       </label>
     {{else}}
       <label>{{t .Language "events.type"}}
@@ -41,7 +42,7 @@
         <input name="event_date" type="date" value="{{.Trip.StartDate}}" required>
       </label>
     {{end}}
-    <button type="submit" {{if and (eq .EventKind "daily") (not (and .Trip.StartDate .Trip.EndDate))}}disabled{{end}}>{{t .Language "events.add"}}</button>
+    <button type="submit">{{t .Language "events.add"}}</button>
   </form>
 </section>
 {{end}}

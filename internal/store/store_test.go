@@ -200,7 +200,7 @@ func TestDailyEventLinkAndDateDefaults(t *testing.T) {
 	}
 }
 
-func TestDailyEventsRequireTripDates(t *testing.T) {
+func TestDailyEventsCanUseExplicitDatesWithoutTripDates(t *testing.T) {
 	store, err := Open(t.TempDir() + "/test.db")
 	if err != nil {
 		t.Fatal(err)
@@ -211,7 +211,79 @@ func TestDailyEventsRequireTripDates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateDailyEvents(trip.ID, "Dinner", "meal", "", ""); err == nil {
-		t.Fatal("expected daily event creation without dates to fail")
+	events, err := store.CreateDailyEvents(
+		trip.ID,
+		"Dinner",
+		"meal",
+		"2026-08-01",
+		"2026-08-02",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 {
+		t.Fatalf("daily event count = %d, want 2", len(events))
+	}
+	if events[0].Date != "2026-08-01" || events[1].Date != "2026-08-02" {
+		t.Fatalf("daily dates = %#v", events)
+	}
+}
+
+func TestPerPartBillRecalculatesWhenParticipationAppears(t *testing.T) {
+	store, err := Open(t.TempDir() + "/test.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	trip, err := store.CreateTrip("Per-part recalculation", "", "", "EUR")
+	if err != nil {
+		t.Fatal(err)
+	}
+	family, err := store.CreateFamily(trip.ID, "Dupont", "separate", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	person, err := store.CreatePerson(trip.ID, family.ID, "Alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	event, err := store.CreateEvent(trip.ID, "Night", "2026-07-10", "meal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bill, err := store.CreateBill(
+		trip.ID,
+		"Accommodation",
+		"2026-07-10",
+		person.ID,
+		0,
+		"per_part",
+		1000,
+		"",
+		[]int64{event.ID},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bill.AmountCents != 0 {
+		t.Fatalf("initial amount = %d, want 0", bill.AmountCents)
+	}
+
+	if err := store.SetFamilyEventAttendance(
+		trip.ID,
+		family.ID,
+		event.ID,
+		0,
+		[]int64{person.ID},
+	); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := store.GetBill(trip.ID, bill.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.AmountCents != 1000 {
+		t.Fatalf("recalculated amount = %d, want 1000", updated.AmountCents)
 	}
 }

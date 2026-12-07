@@ -13,6 +13,7 @@ func TestRoundPartsCents(t *testing.T) {
 		{price: 1, partsMicro: 500000, want: 1},
 		{price: 1, partsMicro: 499999, want: 0},
 	}
+
 	for _, test := range tests {
 		if got := roundPartsCents(test.price, test.partsMicro); got != test.want {
 			t.Fatalf(
@@ -23,5 +24,15 @@ func TestRoundPartsCents(t *testing.T) {
 				test.want,
 			)
 		}
+	}
+}
+
+func TestParseAmountAllowsZero(t *testing.T) {
+	amount, err := parseAmountCents("0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if amount != 0 {
+		t.Fatalf("amount = %d, want 0", amount)
 	}
 }

@@ -998,8 +998,8 @@ func (a *App) createEvent(w http.ResponseWriter, r *http.Request) {
 			trip.ID,
 			r.FormValue("name"),
 			r.FormValue("daily_event_type"),
-			trip.StartDate,
-			trip.EndDate,
+			r.FormValue("start_date"),
+			r.FormValue("end_date"),
 		)
 		if err != nil {
 			a.render(w, r, "event_new.html", pageData{
@@ -1013,7 +1013,7 @@ func (a *App) createEvent(w http.ResponseWriter, r *http.Request) {
 			a.render(w, r, "event_new.html", pageData{
 				Trip:      trip,
 				EventKind: "daily",
-				Error:     i18n.T(i18n.FromRequest(r), "error.trip_dates_required"),
+				Error:     i18n.T(i18n.FromRequest(r), err.Error()),
 			})
 			return
 		}
@@ -1303,10 +1303,6 @@ func (a *App) createBill(w http.ResponseWriter, r *http.Request) {
 			totalParts += participation.WeightMicro
 		}
 		amountCents = roundPartsCents(unitAmountCents, totalParts)
-		if amountCents <= 0 {
-			a.serverError(w, r, errors.New("error.amount_must_be_positive"))
-			return
-		}
 	} else {
 		amountMode = "total"
 	}
@@ -1595,7 +1591,7 @@ func parseAmountCents(value string) (int64, error) {
 		return 0, errors.New("error.amount_too_large")
 	}
 	amount := whole*100 + cents
-	if amount <= 0 {
+	if amount < 0 {
 		return 0, errors.New("error.amount_must_be_positive")
 	}
 	return amount, nil

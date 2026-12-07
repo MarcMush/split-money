@@ -1,5 +1,5 @@
 {
-  "error.amount_must_be_positive": "amount must be greater than zero",
+  "error.amount_must_be_positive": "amount cannot be negative",
   "error.bill_amount_mode_invalid": "invalid bill amount mode",
   "error.amount_required": "amount is required",
   "error.amount_too_large": "amount too large",
@@ -129,8 +129,7 @@
   "events.type": "Type",
   "events.empty": "No events yet.",
   "events.add_daily": "Add daily event",
-  "events.daily_range": "One event will be created for each date from",
-  "error.trip_dates_required": "Define the trip start and end dates before creating daily events.",
+  "error.event_dates_required": "Define the daily event start and end dates.",
   "event.delete": "Delete event",
   "participation.title": "Participation",
   "participation.description": "Enter the number of parts for each participant. Fractions such as",

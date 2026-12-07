@@ -883,11 +883,11 @@ func (s *Store) CreateDailyEvents(tripID int64, name, eventType, startDate, endD
 	}
 	start, err := time.Parse("2006-01-02", startDate)
 	if err != nil || endDate == "" {
-		return nil, errors.New("error.trip_dates_required")
+		return nil, errors.New("error.event_dates_required")
 	}
 	end, err := time.Parse("2006-01-02", endDate)
 	if err != nil || end.Before(start) {
-		return nil, errors.New("error.trip_dates_required")
+		return nil, errors.New("error.event_dates_required")
 	}
 	seriesID, err := randomToken()
 	if err != nil {
@@ -1253,6 +1253,10 @@ func (s *Store) SetFamilyDateAttendance(tripID, familyID int64, date string, tog
 		tx.Rollback()
 		return err
 	}
+	if err := s.recalculatePerPartBillsTx(tx, tripID, eventIDs); err != nil {
+		tx.Rollback()
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -1327,6 +1331,10 @@ func (s *Store) SetFamilyEventAttendance(tripID, familyID, eventID, togetherWeig
 		nil,
 		map[string]any{"family_id": familyID, "together_weight": togetherWeight, "person_ids": personIDs},
 	); err != nil {
+		tx.Rollback()
+		return err
+	}
+	if err := s.recalculatePerPartBillsTx(tx, tripID, []int64{eventID}); err != nil {
 		tx.Rollback()
 		return err
 	}
@@ -1427,7 +1435,88 @@ func (s *Store) SetParticipation(tripID, eventID int64, participations []Partici
 		tx.Rollback()
 		return err
 	}
+	if err := s.recalculatePerPartBillsTx(tx, tripID, []int64{eventID}); err != nil {
+		tx.Rollback()
+		return err
+	}
 	return tx.Commit()
+}
+
+func (s *Store) recalculatePerPartBillsTx(tx *sql.Tx, tripID int64, eventIDs []int64) error {
+	if len(eventIDs) == 0 {
+		return nil
+	}
+	placeholders := strings.TrimRight(strings.Repeat("?,", len(eventIDs)), ",")
+	args := make([]any, 0, len(eventIDs)+1)
+	args = append(args, tripID)
+	for _, eventID := range eventIDs {
+		args = append(args, eventID)
+	}
+	rows, err := tx.Query(fmt.Sprintf(
+		`SELECT DISTINCT b.id, b.unit_amount_cents, b.amount_cents
+		 FROM bills b
+		 JOIN bill_events be ON be.bill_id = b.id
+		 WHERE b.trip_id = ?
+		   AND b.deleted_at = 0
+		   AND b.amount_mode = 'per_part'
+		   AND be.event_id IN (%s)`,
+		placeholders,
+	), args...)
+	if err != nil {
+		return err
+	}
+	type billTotal struct {
+		id        int64
+		unitCents int64
+		oldCents  int64
+	}
+	bills := make([]billTotal, 0)
+	for rows.Next() {
+		var bill billTotal
+		if err := rows.Scan(&bill.id, &bill.unitCents, &bill.oldCents); err != nil {
+			rows.Close()
+			return err
+		}
+		bills = append(bills, bill)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for _, bill := range bills {
+		var totalPartsMicro int64
+		if err := tx.QueryRow(
+			`SELECT COALESCE(SUM(p.weight_micro), 0)
+			 FROM bill_events be
+			 JOIN participations p ON p.event_id = be.event_id
+			 WHERE be.bill_id = ?
+			   AND p.trip_id = ?
+			   AND p.deleted_at = 0`,
+			bill.id, tripID,
+		).Scan(&totalPartsMicro); err != nil {
+			return err
+		}
+		newCents := (bill.unitCents*totalPartsMicro + 500000) / 1000000
+		if newCents == bill.oldCents {
+			continue
+		}
+		if _, err := tx.Exec(`UPDATE bills SET amount_cents = ? WHERE id = ?`, newCents, bill.id); err != nil {
+			return err
+		}
+		if err := s.auditTx(
+			tx,
+			tripID,
+			"recalculate",
+			"bill",
+			bill.id,
+			map[string]any{"amount_cents": bill.oldCents},
+			map[string]any{"amount_cents": newCents},
+		); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) ListParticipations(tripID, eventID int64) ([]Participation, error) {
@@ -1502,7 +1591,7 @@ func (s *Store) CreateBill(
 	if payerPersonID <= 0 {
 		return Bill{}, errors.New("error.payer_required")
 	}
-	if amountCents <= 0 {
+	if amountCents < 0 {
 		return Bill{}, errors.New("error.amount_must_be_positive")
 	}
 	if amountMode != "total" && amountMode != "per_part" {

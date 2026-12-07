@@ -1,5 +1,5 @@
 {
-  "error.amount_must_be_positive": "le montant doit être supérieur à zéro",
+  "error.amount_must_be_positive": "le montant ne peut pas être négatif",
   "error.bill_amount_mode_invalid": "type de montant de dépense invalide",
   "error.amount_required": "le montant est requis",
   "error.amount_too_large": "montant trop élevé",
@@ -129,8 +129,7 @@
   "events.type": "Type",
   "events.empty": "Aucun événement pour le moment.",
   "events.add_daily": "Ajouter un événement quotidien",
-  "events.daily_range": "Un événement sera créé pour chaque date du",
-  "error.trip_dates_required": "Définissez les dates de début et de fin du voyage avant de créer des événements quotidiens.",
+  "error.event_dates_required": "Définissez les dates de début et de fin de l'événement quotidien.",
   "event.delete": "Supprimer l'événement",
   "participation.title": "Participation",
   "participation.description": "Saisissez le nombre de parts pour chaque participant. Les fractions telles que",
