@@ -15,6 +15,31 @@
 </div>
 
 <section class="card">
+  <div class="card-heading">
+    <h2>{{t .Language "event.current_cost"}}</h2>
+    <strong>{{money .Language .Trip.Currency .EventSummary.AmountCents}}</strong>
+  </div>
+  <p>
+    {{weight .EventSummary.PartsMicro}} {{t .Language "events.participants"}}
+    · {{money .Language .Trip.Currency .EventSummary.PerPartCents}} / {{t .Language "participation.part"}}
+  </p>
+  {{if .EventBills}}
+  <table class="event-summary-table">
+    <tbody>
+      {{range .EventBills}}
+      <tr>
+        <td><a href="/{{$.Language}}/t/{{$.Trip.Token}}/bills#bill-{{.Bill.ID}}">{{.Bill.Description}}</a></td>
+        <td class="event-summary-amount">{{money $.Language $.Trip.Currency .AmountCents}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p>{{t .Language "event.no_bills"}}</p>
+  {{end}}
+</section>
+
+<section class="card">
   <h2>{{t .Language "participation.title"}}</h2>
   <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/events/{{.Event.ID}}/participation">
     <input type="hidden" name="csrf" value="{{.CSRF}}">

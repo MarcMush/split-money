@@ -1,0 +1,70 @@
+{{define "settlements.html"}}
+{{template "layout" .}}
+{{end}}
+
+{{define "settlements_content"}}
+<div class="page-heading">
+  <h1>{{t .Language "settlement.manage_title"}}</h1>
+  <a href="/{{.Language}}/t/{{.Trip.Token}}">{{t .Language "common.cancel"}}</a>
+</div>
+
+<section class="card">
+  <h2>{{t .Language "settlement.title"}}</h2>
+  {{if .Settlements}}
+  <ul class="settlement-actions">
+    {{range .Settlements}}
+    <li>
+      <span><strong>{{.From.Name}}</strong> {{t $.Language "settlement.pays"}} <strong>{{.To.Name}}</strong> {{money $.Language $.Trip.Currency .Cents}}</span>
+      <form method="post" action="/{{$.Language}}/t/{{$.Trip.Token}}/settlements">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <input type="hidden" name="from_person_id" value="{{.From.ID}}">
+        <input type="hidden" name="to_person_id" value="{{.To.ID}}">
+        <input type="hidden" name="amount" value="{{decimal .Cents}}">
+        <input type="hidden" name="note" value="{{t $.Language "settlement.completed_suggestion"}}">
+        <button type="submit">{{t $.Language "settlement.mark_done"}}</button>
+      </form>
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <p>{{t .Language "settlement.empty"}}</p>
+  {{end}}
+</section>
+
+<section class="card">
+  <h2>{{t .Language "settlement.custom_title"}}</h2>
+  <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/settlements" class="form-grid">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>{{t .Language "settlement.from"}}
+      <select name="from_person_id" required>{{range .People}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select>
+    </label>
+    <label>{{t .Language "settlement.to"}}
+      <select name="to_person_id" required>{{range .People}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select>
+    </label>
+    <label>{{t .Language "bills.amount"}}
+      <input name="amount" inputmode="decimal" required placeholder="{{t .Language "bills.amount_placeholder"}}">
+    </label>
+    <label>{{t .Language "bills.note"}}<input name="note"></label>
+    <button type="submit">{{t .Language "settlement.record_transfer"}}</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>{{t .Language "settlement.history"}}</h2>
+  {{if .Transfers}}
+  <ul class="settlement-history">
+    {{range .Transfers}}
+    <li>
+      <span><strong>{{.From.Name}}</strong> {{t $.Language "settlement.pays"}} <strong>{{.To.Name}}</strong> {{money $.Language $.Trip.Currency .Transfer.AmountCents}}{{if .Transfer.Note}} — {{.Transfer.Note}}{{end}}</span>
+      <form method="post" action="/{{$.Language}}/t/{{$.Trip.Token}}/settlements/{{.Transfer.ID}}/delete" onsubmit="return confirm('{{t $.Language "settlement.undo_confirm"}}')">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <button class="link danger" type="submit">{{t $.Language "settlement.undo"}}</button>
+      </form>
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <p>{{t .Language "settlement.no_transfers"}}</p>
+  {{end}}
+</section>
+{{end}}

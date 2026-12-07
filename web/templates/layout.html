@@ -51,6 +51,8 @@
       {{template "event_content" .}}
     {{else if eq .Page "bills_content"}}
       {{template "bills_content" .}}
+    {{else if eq .Page "settlements_content"}}
+      {{template "settlements_content" .}}
     {{else if eq .Page "bill_new_content"}}
       {{template "bill_new_content" .}}
     {{else if eq .Page "audit_content"}}

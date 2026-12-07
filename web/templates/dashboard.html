@@ -36,7 +36,10 @@
   </article>
 
   <article class="card">
-    <h2>{{t .Language "settlement.title"}}</h2>
+    <div class="card-heading">
+      <h2>{{t .Language "settlement.title"}}</h2>
+      <a class="button secondary" href="/{{.Language}}/t/{{.Trip.Token}}/settlements">{{t .Language "families.manage"}}</a>
+    </div>
     {{if .Settlements}}
       <ul class="settlements">
       {{range .Settlements}}

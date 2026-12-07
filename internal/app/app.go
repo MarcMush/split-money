@@ -42,13 +42,16 @@ type pageData struct {
 	AuditRecords     []store.AuditRecord
 	Deleted          []store.DeletedEntity
 	Event            store.Event
+	EventSummary     eventSummary
 	PersonWeights    map[int64]int64
 	FamilyWeights    map[int64]int64
 	FamilyChecked    map[int64]bool
 	FamilyMixed      map[int64]bool
+	EventBills       []eventBillView
 	PayerNames       map[int64]string
 	Balances         []balanceView
 	Settlements      []settlementView
+	Transfers        []transferView
 	Error            string
 }
 
@@ -99,6 +102,11 @@ type eventSummary struct {
 	PerPartCents int64
 }
 
+type eventBillView struct {
+	Bill        store.Bill
+	AmountCents int64
+}
+
 type eventPicker struct {
 	Name   string
 	Series bool
@@ -109,6 +117,12 @@ type settlementView struct {
 	From  store.Person
 	To    store.Person
 	Cents int64
+}
+
+type transferView struct {
+	Transfer store.Transfer
+	From     store.Person
+	To       store.Person
 }
 
 func New(store *store.Store) (*App, error) {
@@ -122,6 +136,9 @@ func New(store *store.Store) (*App, error) {
 			return formatCurrency(language, currency, cents)
 		},
 		"weight": formatWeight,
+		"decimal": func(cents int64) string {
+			return fmt.Sprintf("%d.%02d", cents/100, cents%100)
+		},
 		"unixDate": func(language string, value int64) string {
 			if value == 0 {
 				return ""
@@ -207,6 +224,9 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /{lang}/trips", a.createTrip)
 
 	mux.HandleFunc("GET /{lang}/t/{token}", a.dashboard)
+	mux.HandleFunc("GET /{lang}/t/{token}/settlements", a.settlementsPage)
+	mux.HandleFunc("POST /{lang}/t/{token}/settlements", a.createTransfer)
+	mux.HandleFunc("POST /{lang}/t/{token}/settlements/{id}/delete", a.deleteTransfer)
 	mux.HandleFunc("GET /{lang}/t/{token}/settings", a.tripSettingsPage)
 	mux.HandleFunc("POST /{lang}/t/{token}/settings", a.updateTrip)
 	mux.HandleFunc("GET /{lang}/t/{token}/families", a.familiesPage)
@@ -1124,6 +1144,16 @@ func (a *App) eventPage(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
+	summaries, err := a.buildEventSummaries(trip.ID, []store.Event{event})
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	eventBills, err := a.buildEventBills(trip.ID, event.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
 	personWeights := make(map[int64]int64)
 	familyWeights := make(map[int64]int64)
 	familyChecked := make(map[int64]bool)
@@ -1153,13 +1183,67 @@ func (a *App) eventPage(w http.ResponseWriter, r *http.Request) {
 	a.render(w, r, "event.html", pageData{
 		Trip:          trip,
 		Event:         event,
+		Events:        []store.Event{event},
 		Families:      families,
 		People:        people,
 		PersonWeights: personWeights,
 		FamilyWeights: familyWeights,
 		FamilyChecked: familyChecked,
 		FamilyMixed:   familyMixed,
+		EventSummary:  summaries[0],
+		EventBills:    eventBills,
 	})
+}
+
+func (a *App) buildEventBills(tripID, eventID int64) ([]eventBillView, error) {
+	bills, err := a.store.ListBills(tripID)
+	if err != nil {
+		return nil, err
+	}
+	participations, err := a.store.ListParticipations(tripID, eventID)
+	if err != nil {
+		return nil, err
+	}
+	parts := int64(0)
+	for _, participation := range participations {
+		parts += participation.WeightMicro
+	}
+
+	views := make([]eventBillView, 0)
+	for _, bill := range bills {
+		eventIDs, err := a.store.ListBillEvents(tripID, bill.ID)
+		if err != nil {
+			return nil, err
+		}
+		shares := make([]split.Share, 0, len(eventIDs))
+		linked := false
+		for _, linkedEventID := range eventIDs {
+			linkedParts, err := a.store.ListParticipations(tripID, linkedEventID)
+			if err != nil {
+				return nil, err
+			}
+			weight := int64(0)
+			for _, participation := range linkedParts {
+				weight += participation.WeightMicro
+			}
+			shares = append(shares, split.Share{ID: linkedEventID, Weight: weight})
+			if linkedEventID == eventID {
+				linked = true
+			}
+		}
+		if !linked {
+			continue
+		}
+		amount := int64(0)
+		for _, allocation := range split.AllocateCents(bill.AmountCents, shares) {
+			if allocation.ID == eventID {
+				amount = allocation.Cents
+				break
+			}
+		}
+		views = append(views, eventBillView{Bill: bill, AmountCents: amount})
+	}
+	return views, nil
 }
 
 func (a *App) updateParticipation(w http.ResponseWriter, r *http.Request) {
@@ -1422,6 +1506,91 @@ func (a *App) auditPage(w http.ResponseWriter, r *http.Request) {
 	a.render(w, r, "audit.html", pageData{Trip: trip, AuditRecords: records})
 }
 
+func (a *App) settlementsPage(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	people, err := a.store.ListBillPayers(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	_, suggestions, err := a.calculateBalances(trip)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	transfers, err := a.store.ListTransfers(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	personByID := make(map[int64]store.Person)
+	for _, person := range people {
+		personByID[person.ID] = person
+	}
+	transferViews := make([]transferView, 0, len(transfers))
+	for _, transfer := range transfers {
+		from, fromOK := personByID[transfer.FromPersonID]
+		to, toOK := personByID[transfer.ToPersonID]
+		if fromOK && toOK {
+			transferViews = append(transferViews, transferView{
+				Transfer: transfer, From: from, To: to,
+			})
+		}
+	}
+	a.render(w, r, "settlements.html", pageData{
+		Trip: trip, People: people, Settlements: suggestions, Transfers: transferViews,
+	})
+}
+
+func (a *App) createTransfer(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	fromID, err := strconv.ParseInt(r.FormValue("from_person_id"), 10, 64)
+	if err != nil {
+		a.serverError(w, r, errors.New("error.invalid_transfer_people"))
+		return
+	}
+	toID, err := strconv.ParseInt(r.FormValue("to_person_id"), 10, 64)
+	if err != nil {
+		a.serverError(w, r, errors.New("error.invalid_transfer_people"))
+		return
+	}
+	amount, err := parseAmountCents(r.FormValue("amount"))
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	if _, err := a.store.CreateTransfer(
+		trip.ID, fromID, toID, amount, r.FormValue("note"),
+	); err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, localizedURL(r, "/t/"+trip.Token+"/settlements"), http.StatusSeeOther)
+}
+
+func (a *App) deleteTransfer(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	transferID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.notFound(w, r)
+		return
+	}
+	if err := a.store.SoftDelete(trip.ID, "transfer", transferID); err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, localizedURL(r, "/t/"+trip.Token+"/settlements"), http.StatusSeeOther)
+}
+
 func (a *App) recoveryPage(w http.ResponseWriter, r *http.Request) {
 	trip, ok := a.tripFromRequest(w, r)
 	if !ok {
@@ -1462,6 +1631,10 @@ func (a *App) calculateBalances(trip store.Trip) ([]balanceView, []settlementVie
 		return nil, nil, err
 	}
 	bills, err := a.store.ListBills(trip.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	transfers, err := a.store.ListTransfers(trip.ID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1521,6 +1694,10 @@ func (a *App) calculateBalances(trip store.Trip) ([]balanceView, []settlementVie
 		for _, allocation := range split.AllocateCents(bill.AmountCents, weightShares) {
 			owed[allocation.ID] += allocation.Cents
 		}
+	}
+	for _, transfer := range transfers {
+		paid[transfer.FromPersonID] += transfer.AmountCents
+		owed[transfer.ToPersonID] += transfer.AmountCents
 	}
 
 	balances := make([]balanceView, 0, len(people))

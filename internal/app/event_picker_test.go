@@ -49,6 +49,60 @@ func TestBuildEventSummaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	func TestBuildEventBillsShowsAllocatedAmount(t *testing.T) {
+		database, err := store.Open(t.TempDir() + "/test.db")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer database.Close()
+
+		trip, err := database.CreateTrip("Event bills", "", "", "EUR")
+		if err != nil {
+			t.Fatal(err)
+		}
+		family, err := database.CreateFamily(trip.ID, "Dupont", "separate", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		person, err := database.CreatePerson(trip.ID, family.ID, "Alice")
+		if err != nil {
+			t.Fatal(err)
+		}
+		event1, err := database.CreateEvent(trip.ID, "Dinner", "2026-07-10", "meal")
+		if err != nil {
+			t.Fatal(err)
+		}
+		event2, err := database.CreateEvent(trip.ID, "Lunch", "2026-07-11", "meal")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, eventID := range []int64{event1.ID, event2.ID} {
+			if err := database.SetFamilyEventAttendance(
+				trip.ID, family.ID, eventID, 0, []int64{person.ID},
+			); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := database.CreateBill(
+			trip.ID, "Groceries", "2026-07-10", person.ID,
+			1000, "total", 0, "", []int64{event1.ID, event2.ID},
+		); err != nil {
+			t.Fatal(err)
+		}
+
+		application, err := New(database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		views, err := application.buildEventBills(trip.ID, event1.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(views) != 1 || views[0].AmountCents != 500 {
+			t.Fatalf("event bills = %#v", views)
+		}
+	}
 	defer database.Close()
 
 	trip, err := database.CreateTrip("Summary", "2026-07-10", "2026-07-10", "EUR")

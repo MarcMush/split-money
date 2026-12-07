@@ -231,6 +231,23 @@ th, td {
 ul, ol { padding-left: 1.25rem; }
 .settlements { list-style: none; padding: 0; }
 .settlements li { border-bottom: 1px solid #e7ebf2; padding: 0.3rem 0; }
+.settlement-actions,
+.settlement-history {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.settlement-actions li,
+.settlement-history li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  border-bottom: 1px solid #e7ebf2;
+  padding: 0.35rem 0;
+}
+.settlement-actions li:last-child,
+.settlement-history li:last-child { border-bottom: 0; }
 .positive { color: #146c43; }
 .negative { color: #b42318; }
 .error { color: #b42318; }

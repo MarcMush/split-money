@@ -15,7 +15,7 @@
     <thead><tr><th>{{t .Language "bills.date"}}</th><th>{{t .Language "bills.description"}}</th><th>{{t .Language "bills.payer"}}</th><th>{{t .Language "bills.amount"}}</th><th></th></tr></thead>
     <tbody>
     {{range .Bills}}
-      <tr>
+      <tr id="bill-{{.ID}}">
         <td>{{.BillDate}}</td>
         <td>{{.Description}}</td>
         <td>{{index $.PayerNames .PayerPersonID}}</td>

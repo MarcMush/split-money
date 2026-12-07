@@ -103,6 +103,17 @@ type BillEvent struct {
 	EventID int64
 }
 
+type Transfer struct {
+	ID           int64
+	TripID       int64
+	FromPersonID int64
+	ToPersonID   int64
+	AmountCents  int64
+	Note         string
+	DeletedAt    int64
+	CreatedAt    int64
+}
+
 type AuditRecord struct {
 	ID         int64
 	TripID     int64
@@ -316,6 +327,19 @@ func (s *Store) initializeSchema() error {
 			FOREIGN KEY(bill_id) REFERENCES bills(id) ON DELETE RESTRICT,
 			FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE RESTRICT
 		)`,
+		`CREATE TABLE IF NOT EXISTS transfers (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			trip_id INTEGER NOT NULL,
+			from_person_id INTEGER NOT NULL,
+			to_person_id INTEGER NOT NULL,
+			amount_cents INTEGER NOT NULL CHECK(amount_cents >= 0),
+			note TEXT NOT NULL DEFAULT '',
+			deleted_at INTEGER NOT NULL DEFAULT 0,
+			created_at INTEGER NOT NULL,
+			FOREIGN KEY(trip_id) REFERENCES trips(id) ON DELETE RESTRICT,
+			FOREIGN KEY(from_person_id) REFERENCES people(id) ON DELETE RESTRICT,
+			FOREIGN KEY(to_person_id) REFERENCES people(id) ON DELETE RESTRICT
+		)`,
 		`CREATE TABLE IF NOT EXISTS audit_records (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			trip_id INTEGER NOT NULL,
@@ -333,6 +357,7 @@ func (s *Store) initializeSchema() error {
 		`CREATE INDEX IF NOT EXISTS idx_events_trip ON events(trip_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_participations_event ON participations(event_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_bills_trip ON bills(trip_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_transfers_trip ON transfers(trip_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_audit_trip ON audit_records(trip_id, created_at)`,
 	}
 
@@ -1728,6 +1753,70 @@ func (s *Store) ListBillEvents(tripID, billID int64) ([]int64, error) {
 	return eventIDs, rows.Err()
 }
 
+func (s *Store) CreateTransfer(tripID, fromPersonID, toPersonID, amountCents int64, note string) (Transfer, error) {
+	if fromPersonID <= 0 || toPersonID <= 0 || fromPersonID == toPersonID {
+		return Transfer{}, errors.New("error.invalid_transfer_people")
+	}
+	if amountCents < 0 {
+		return Transfer{}, errors.New("error.amount_must_be_positive")
+	}
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return Transfer{}, err
+	}
+	createdAt := nowUnix()
+	result, err := tx.Exec(
+		`INSERT INTO transfers(trip_id, from_person_id, to_person_id, amount_cents, note, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		tripID, fromPersonID, toPersonID, amountCents, strings.TrimSpace(note), createdAt,
+	)
+	if err != nil {
+		tx.Rollback()
+		return Transfer{}, err
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		tx.Rollback()
+		return Transfer{}, err
+	}
+	transfer := Transfer{
+		ID: id, TripID: tripID, FromPersonID: fromPersonID, ToPersonID: toPersonID,
+		AmountCents: amountCents, Note: strings.TrimSpace(note), CreatedAt: createdAt,
+	}
+	if err := s.auditTx(tx, tripID, "create", "transfer", id, nil, transfer); err != nil {
+		tx.Rollback()
+		return Transfer{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Transfer{}, err
+	}
+	return transfer, nil
+}
+
+func (s *Store) ListTransfers(tripID int64) ([]Transfer, error) {
+	rows, err := s.DB.Query(
+		`SELECT id, trip_id, from_person_id, to_person_id, amount_cents, note, deleted_at, created_at
+		 FROM transfers WHERE trip_id = ? AND deleted_at = 0 ORDER BY created_at DESC, id DESC`,
+		tripID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	transfers := make([]Transfer, 0)
+	for rows.Next() {
+		var transfer Transfer
+		if err := rows.Scan(
+			&transfer.ID, &transfer.TripID, &transfer.FromPersonID, &transfer.ToPersonID,
+			&transfer.AmountCents, &transfer.Note, &transfer.DeletedAt, &transfer.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		transfers = append(transfers, transfer)
+	}
+	return transfers, rows.Err()
+}
+
 func (s *Store) SoftDelete(tripID int64, entityType string, entityID int64) error {
 	table, validEntity := entityTable(entityType)
 	if !validEntity {
@@ -1773,6 +1862,8 @@ func entityTable(entityType string) (string, bool) {
 		return "events", true
 	case "bill":
 		return "bills", true
+	case "transfer":
+		return "transfers", true
 	case "trip":
 		return "trips", true
 	default:
@@ -1811,6 +1902,18 @@ func (s *Store) entitySnapshot(entityType string, entityID int64) (any, error) {
 			&bill.AmountCents, &bill.Note, &bill.DeletedAt,
 		)
 		return bill, err
+	case "transfer":
+		row := s.DB.QueryRow(
+			`SELECT id, trip_id, from_person_id, to_person_id, amount_cents, note, deleted_at, created_at
+			 FROM transfers WHERE id = ?`,
+			entityID,
+		)
+		var transfer Transfer
+		err := row.Scan(
+			&transfer.ID, &transfer.TripID, &transfer.FromPersonID, &transfer.ToPersonID,
+			&transfer.AmountCents, &transfer.Note, &transfer.DeletedAt, &transfer.CreatedAt,
+		)
+		return transfer, err
 	case "trip":
 		return s.getTripByID(entityID)
 	default:
@@ -1857,6 +1960,7 @@ func (s *Store) ListDeletedEntities(tripID int64) ([]DeletedEntity, error) {
 		{"person", `SELECT id, name, deleted_at FROM people WHERE trip_id = ? AND deleted_at <> 0`},
 		{"event", `SELECT id, name, deleted_at FROM events WHERE trip_id = ? AND deleted_at <> 0`},
 		{"bill", `SELECT id, description, deleted_at FROM bills WHERE trip_id = ? AND deleted_at <> 0`},
+		{"transfer", `SELECT id, note, deleted_at FROM transfers WHERE trip_id = ? AND deleted_at <> 0`},
 	}
 	for _, item := range queries {
 		rows, err := s.DB.Query(item.query, tripID)

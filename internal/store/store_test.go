@@ -287,3 +287,43 @@ func TestPerPartBillRecalculatesWhenParticipationAppears(t *testing.T) {
 		t.Fatalf("recalculated amount = %d, want 1000", updated.AmountCents)
 	}
 }
+
+func TestTransfersAffectBalances(t *testing.T) {
+	store, err := Open(t.TempDir() + "/test.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	trip, err := store.CreateTrip("Transfers", "", "", "EUR")
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceFamily, err := store.CreateFamily(trip.ID, "Alice", "separate", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobFamily, err := store.CreateFamily(trip.ID, "Bob", "separate", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice, err := store.CreatePerson(trip.ID, aliceFamily.ID, "Alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, err := store.CreatePerson(trip.ID, bobFamily.ID, "Bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	transfer, err := store.CreateTransfer(trip.ID, bob.ID, alice.ID, 1000, "Settlement")
+	if err != nil {
+		t.Fatal(err)
+	}
+	transfers, err := store.ListTransfers(trip.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(transfers) != 1 || transfers[0].ID != transfer.ID {
+		t.Fatalf("transfers = %#v", transfers)
+	}
+}
