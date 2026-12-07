@@ -397,6 +397,22 @@ func jsonString(value any) string {
 	return string(data)
 }
 
+// requireTripRecordTx returns invalid when table has no row for the trip.
+// table is always one of the literals used by this package.
+func requireTripRecordTx(tx *sql.Tx, table string, tripID, id int64, invalid error) error {
+	var count int
+	if err := tx.QueryRow(
+		fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE trip_id = ? AND id = ?`, table),
+		tripID, id,
+	).Scan(&count); err != nil {
+		return err
+	}
+	if count == 0 {
+		return invalid
+	}
+	return nil
+}
+
 func (s *Store) auditTx(tx *sql.Tx, tripID int64, action, entityType string, entityID int64, before, after any) error {
 	_, err := tx.Exec(
 		`INSERT INTO audit_records(trip_id, action, entity_type, entity_id, actor, before_json, after_json, created_at)
@@ -415,6 +431,9 @@ func (s *Store) CreateTrip(name, startDate, endDate, currency string) (Trip, err
 	currency = strings.ToUpper(strings.TrimSpace(currency))
 	if name == "" || currency == "" {
 		return Trip{}, errors.New("error.trip_name_currency_required")
+	}
+	if err := validDateRange(startDate, endDate); err != nil {
+		return Trip{}, err
 	}
 	tx, err := s.DB.Begin()
 	if err != nil {
@@ -469,6 +488,9 @@ func (s *Store) UpdateTrip(tripID int64, name, startDate, endDate, currency stri
 	if after.Name == "" || after.Currency == "" {
 		return errors.New("error.trip_name_currency_required")
 	}
+	if err := validDateRange(after.StartDate, after.EndDate); err != nil {
+		return err
+	}
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
@@ -496,6 +518,25 @@ func (s *Store) getTripByID(tripID int64) (Trip, error) {
 	var trip Trip
 	err := row.Scan(&trip.ID, &trip.Token, &trip.Name, &trip.StartDate, &trip.EndDate, &trip.Currency, &trip.DeletedAt)
 	return trip, err
+}
+
+func validDateRange(startDate, endDate string) error {
+	var start, end time.Time
+	var err error
+	if startDate != "" {
+		if start, err = time.Parse("2006-01-02", startDate); err != nil {
+			return errors.New("error.invalid_date")
+		}
+	}
+	if endDate != "" {
+		if end, err = time.Parse("2006-01-02", endDate); err != nil {
+			return errors.New("error.invalid_date")
+		}
+	}
+	if !start.IsZero() && !end.IsZero() && end.Before(start) {
+		return errors.New("error.invalid_date")
+	}
+	return nil
 }
 
 func (s *Store) CreateFamily(tripID int64, name, paymentMode string, memberCount int64) (Family, error) {
@@ -614,6 +655,9 @@ func (s *Store) UpdateFamily(tripID, familyID int64, name string, memberCount in
 	before, err := s.GetFamily(familyID)
 	if err != nil {
 		return err
+	}
+	if before.TripID != tripID {
+		return errors.New("error.invalid_family")
 	}
 	after := before
 	after.Name = strings.TrimSpace(name)
@@ -913,6 +957,9 @@ func (s *Store) CreateDailyEvents(tripID int64, name, eventType, startDate, endD
 	end, err := time.Parse("2006-01-02", endDate)
 	if err != nil || end.Before(start) {
 		return nil, errors.New("error.event_dates_required")
+	}
+	if end.Sub(start) > 366*24*time.Hour {
+		return nil, errors.New("error.date_range_too_long")
 	}
 	seriesID, err := randomToken()
 	if err != nil {
@@ -1406,6 +1453,12 @@ func (s *Store) ListAttendanceDefaults(tripID, familyID int64) ([]AttendanceDefa
 }
 
 func (s *Store) SetParticipation(tripID, eventID int64, participations []Participation) error {
+	if _, err := s.GetEvent(tripID, eventID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return errors.New("error.invalid_event")
+		}
+		return err
+	}
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
@@ -1630,6 +1683,16 @@ func (s *Store) CreateBill(
 	if err != nil {
 		return Bill{}, err
 	}
+	if err := requireTripRecordTx(tx, "people", tripID, payerPersonID, errors.New("error.invalid_payer")); err != nil {
+		tx.Rollback()
+		return Bill{}, err
+	}
+	for _, eventID := range eventIDs {
+		if err := requireTripRecordTx(tx, "events", tripID, eventID, errors.New("error.invalid_event")); err != nil {
+			tx.Rollback()
+			return Bill{}, err
+		}
+	}
 	result, err := tx.Exec(
 		`INSERT INTO bills(
 			trip_id, description, bill_date, payer_person_id,
@@ -1764,6 +1827,12 @@ func (s *Store) CreateTransfer(tripID, fromPersonID, toPersonID, amountCents int
 	if err != nil {
 		return Transfer{}, err
 	}
+	for _, personID := range []int64{fromPersonID, toPersonID} {
+		if err := requireTripRecordTx(tx, "people", tripID, personID, errors.New("error.invalid_transfer_people")); err != nil {
+			tx.Rollback()
+			return Transfer{}, err
+		}
+	}
 	createdAt := nowUnix()
 	result, err := tx.Exec(
 		`INSERT INTO transfers(trip_id, from_person_id, to_person_id, amount_cents, note, created_at)
@@ -1822,7 +1891,10 @@ func (s *Store) SoftDelete(tripID int64, entityType string, entityID int64) erro
 	if !validEntity {
 		return errors.New("error.entity_type_invalid")
 	}
-	before, err := s.entitySnapshot(entityType, entityID)
+	before, err := s.entitySnapshot(tripID, entityType, entityID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.New("error.not_found")
+	}
 	if err != nil {
 		return err
 	}
@@ -1871,29 +1943,36 @@ func entityTable(entityType string) (string, bool) {
 	}
 }
 
-func (s *Store) entitySnapshot(entityType string, entityID int64) (any, error) {
+func (s *Store) entitySnapshot(tripID int64, entityType string, entityID int64) (any, error) {
 	switch entityType {
 	case "family":
-		return s.GetFamily(entityID)
+		row := s.DB.QueryRow(
+			`SELECT id, trip_id, name, payment_mode, COALESCE(default_payer_id, 0),
+			        member_count, arrival_date, departure_date, deleted_at
+			 FROM families WHERE id = ? AND trip_id = ?`,
+			entityID, tripID,
+		)
+		return scanFamily(row)
 	case "person":
 		row := s.DB.QueryRow(
 			`SELECT id, trip_id, family_id, name, is_household_payer, default_weight_micro,
-			        arrival_date, departure_date, deleted_at FROM people WHERE id = ?`,
-			entityID,
+			        arrival_date, departure_date, deleted_at FROM people WHERE id = ? AND trip_id = ?`,
+			entityID, tripID,
 		)
 		return scanPerson(row)
 	case "event":
 		row := s.DB.QueryRow(
-			`SELECT id, trip_id, name, event_date, event_type, series_id, deleted_at FROM events WHERE id = ?`,
-			entityID,
+			`SELECT id, trip_id, name, event_date, event_type, series_id, deleted_at
+			 FROM events WHERE id = ? AND trip_id = ?`,
+			entityID, tripID,
 		)
 		return scanEvent(row)
 	case "bill":
 		row := s.DB.QueryRow(
 			`SELECT id, trip_id, description, bill_date, payer_person_id,
 			        amount_mode, unit_amount_cents, amount_cents, note, deleted_at
-			 FROM bills WHERE id = ?`,
-			entityID,
+			 FROM bills WHERE id = ? AND trip_id = ?`,
+			entityID, tripID,
 		)
 		var bill Bill
 		err := row.Scan(
@@ -1905,8 +1984,8 @@ func (s *Store) entitySnapshot(entityType string, entityID int64) (any, error) {
 	case "transfer":
 		row := s.DB.QueryRow(
 			`SELECT id, trip_id, from_person_id, to_person_id, amount_cents, note, deleted_at, created_at
-			 FROM transfers WHERE id = ?`,
-			entityID,
+			 FROM transfers WHERE id = ? AND trip_id = ?`,
+			entityID, tripID,
 		)
 		var transfer Transfer
 		err := row.Scan(
@@ -1915,6 +1994,9 @@ func (s *Store) entitySnapshot(entityType string, entityID int64) (any, error) {
 		)
 		return transfer, err
 	case "trip":
+		if entityID != tripID {
+			return nil, sql.ErrNoRows
+		}
 		return s.getTripByID(entityID)
 	default:
 		return nil, errors.New("error.entity_type_invalid")
@@ -1926,7 +2008,10 @@ func (s *Store) Restore(tripID int64, entityType string, entityID int64) error {
 	if !validEntity {
 		return errors.New("error.entity_type_invalid")
 	}
-	before, err := s.entitySnapshot(entityType, entityID)
+	before, err := s.entitySnapshot(tripID, entityType, entityID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.New("error.not_found")
+	}
 	if err != nil {
 		return err
 	}

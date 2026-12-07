@@ -34,9 +34,10 @@ To add another language:
 docker compose up --build
 ```
 
-Open `http://localhost:8080`.
+Open `http://localhost:28080` (compose publishes the container's port 8080 on
+host port 28080).
 
-The `split-money-data` named volume persists the SQLite database across restarts.
+The bind-mounted `./data` directory persists the SQLite database across restarts.
 
 ## Localized URLs
 

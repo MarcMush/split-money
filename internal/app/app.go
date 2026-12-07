@@ -1,12 +1,14 @@
 package app
 
 import (
+	"bytes"
 	"crypto/rand"
-	"encoding/base64"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"html/template"
 	"io/fs"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -257,9 +259,11 @@ func (a *App) Handler() http.Handler {
 
 	mux.HandleFunc("GET /t/{token}", a.legacyTripRedirect)
 
+	// web.Files always contains the embedded static directory.
 	staticFiles, _ := fs.Sub(web.Files, "static")
-	mux.Handle("GET /static/app.css", http.StripPrefix("/static/", http.FileServer(http.FS(staticFiles))))
-	mux.Handle("GET /static/app.js", http.StripPrefix("/static/", http.FileServer(http.FS(staticFiles))))
+	staticHandler := http.StripPrefix("/static/", http.FileServerFS(staticFiles))
+	mux.Handle("GET /static/app.css", staticHandler)
+	mux.Handle("GET /static/app.js", staticHandler)
 
 	return a.middleware(mux)
 }
@@ -280,48 +284,31 @@ func (a *App) middleware(next http.Handler) http.Handler {
 
 		csrf, err := r.Cookie("splitmoney_csrf")
 		if err != nil || csrf.Value == "" {
-			csrf = &http.Cookie{}
-			csrf.Value = randomToken()
-			csrf.Name = "splitmoney_csrf"
-			csrf.Path = "/"
-			csrf.HttpOnly = true
-			csrf.SameSite = http.SameSiteStrictMode
+			csrf = &http.Cookie{
+				Name:     "splitmoney_csrf",
+				Value:    rand.Text(),
+				Path:     "/",
+				HttpOnly: true,
+				SameSite: http.SameSiteStrictMode,
+			}
 			http.SetCookie(w, csrf)
 			r.AddCookie(csrf)
 		}
 
 		if r.Method == http.MethodPost {
+			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 			if err := r.ParseForm(); err != nil {
 				http.Error(w, i18n.T(language, "error.invalid_form"), http.StatusBadRequest)
 				return
 			}
 			submitted := r.FormValue("csrf")
-			if submitted == "" || subtleConstantEqual(submitted, csrf.Value) == false {
+			if subtle.ConstantTimeCompare([]byte(submitted), []byte(csrf.Value)) != 1 {
 				http.Error(w, i18n.T(language, "error.invalid_csrf"), http.StatusForbidden)
 				return
 			}
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-func subtleConstantEqual(a, b string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	var difference byte
-	for i := range a {
-		difference |= a[i] ^ b[i]
-	}
-	return difference == 0
-}
-
-func randomToken() string {
-	bytes := make([]byte, 32)
-	if _, err := rand.Read(bytes); err != nil {
-		return base64.RawURLEncoding.EncodeToString([]byte(time.Now().String()))
-	}
-	return base64.RawURLEncoding.EncodeToString(bytes)
 }
 
 func firstPathSegment(path string) string {
@@ -376,10 +363,15 @@ func (a *App) render(w http.ResponseWriter, r *http.Request, name string, data p
 	data.Page = strings.TrimSuffix(name, ".html") + "_content"
 	data.Language = i18n.FromRequest(r)
 	data.CurrentPath = r.URL.EscapedPath()
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := a.templates.ExecuteTemplate(w, name, data); err != nil {
+
+	var body bytes.Buffer
+	if err := a.templates.ExecuteTemplate(&body, name, data); err != nil {
+		log.Printf("render %s: %v", name, err)
 		http.Error(w, i18n.T(data.Language, "error.template"), http.StatusInternalServerError)
+		return
 	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	body.WriteTo(w)
 }
 
 func (a *App) home(w http.ResponseWriter, r *http.Request) {
@@ -408,9 +400,7 @@ func (a *App) createTrip(w http.ResponseWriter, r *http.Request) {
 		r.FormValue("currency"),
 	)
 	if err != nil {
-		a.render(w, r, "home.html", pageData{
-			Error: i18n.T(i18n.FromRequest(r), err.Error()),
-		})
+		a.render(w, r, "home.html", pageData{Error: translateError(r, err)})
 		return
 	}
 	http.Redirect(w, r, "/"+language+"/t/"+trip.Token, http.StatusSeeOther)
@@ -537,39 +527,6 @@ func (a *App) familiesPage(w http.ResponseWriter, r *http.Request) {
 		Trip:        trip,
 		FamilyCards: cards,
 	})
-}
-
-func enumerateDates(startDate, endDate string) []string {
-	start, err := time.Parse("2006-01-02", startDate)
-	if err != nil {
-		return nil
-	}
-	end, err := time.Parse("2006-01-02", endDate)
-	if err != nil {
-		return nil
-	}
-	if end.Before(start) {
-		return nil
-	}
-	dates := make([]string, 0)
-	for day := start; !day.After(end); day = day.AddDate(0, 0, 1) {
-		dates = append(dates, day.Format("2006-01-02"))
-	}
-	return dates
-}
-
-func dateInRange(date, arrival, departure string) bool {
-	if date == "" || (arrival == "" && departure == "") {
-		return false
-	}
-	return (arrival == "" || arrival <= date) && (departure == "" || date <= departure)
-}
-
-func personPresentOnDate(person store.Person, family store.Family, date string) bool {
-	if person.ArrivalDate != "" || person.DepartureDate != "" {
-		return dateInRange(date, person.ArrivalDate, person.DepartureDate)
-	}
-	return dateInRange(date, family.ArrivalDate, family.DepartureDate)
 }
 
 func (a *App) familyNewPage(w http.ResponseWriter, r *http.Request) {
@@ -1074,26 +1031,17 @@ func (a *App) createEvent(w http.ResponseWriter, r *http.Request) {
 	}
 	eventType := r.FormValue("event_type")
 	if eventType == "daily" {
-		events, err := a.store.CreateDailyEvents(
+		if _, err := a.store.CreateDailyEvents(
 			trip.ID,
 			r.FormValue("name"),
 			r.FormValue("daily_event_type"),
 			r.FormValue("start_date"),
 			r.FormValue("end_date"),
-		)
-		if err != nil {
+		); err != nil {
 			a.render(w, r, "event_new.html", pageData{
 				Trip:      trip,
 				EventKind: "daily",
-				Error:     i18n.T(i18n.FromRequest(r), err.Error()),
-			})
-			return
-		}
-		if len(events) == 0 {
-			a.render(w, r, "event_new.html", pageData{
-				Trip:      trip,
-				EventKind: "daily",
-				Error:     i18n.T(i18n.FromRequest(r), err.Error()),
+				Error:     translateError(r, err),
 			})
 			return
 		}
@@ -1754,6 +1702,9 @@ func familyMemberCount(r *http.Request) int64 {
 func parseWeight(value string) (int64, error) {
 	value = strings.TrimSpace(value)
 	value = strings.ReplaceAll(value, ",", ".")
+	if strings.HasPrefix(value, "-") {
+		return 0, errors.New("error.invalid_weight")
+	}
 	if value == "" {
 		return 0, nil
 	}
@@ -1802,6 +1753,9 @@ func formatWeight(weight int64) string {
 func parseAmountCents(value string) (int64, error) {
 	value = strings.TrimSpace(value)
 	value = strings.ReplaceAll(value, ",", ".")
+	if strings.HasPrefix(value, "-") {
+		return 0, errors.New("error.invalid_amount")
+	}
 	if value == "" {
 		return 0, errors.New("error.amount_required")
 	}
@@ -1837,13 +1791,28 @@ func parseAmountCents(value string) (int64, error) {
 	return amount, nil
 }
 
-func (a *App) serverError(w http.ResponseWriter, r *http.Request, err error) {
+// isUserError reports whether err carries a translatable "error." message.
+func isUserError(err error) bool {
+	return strings.HasPrefix(err.Error(), "error.")
+}
+
+// translateError maps an error to a localized message. Only user errors are
+// shown; anything else might leak internals.
+func translateError(r *http.Request, err error) string {
 	language := i18n.FromRequest(r)
-	message := i18n.T(language, "error.server")
-	if strings.HasPrefix(err.Error(), "error.") {
-		message = i18n.T(language, err.Error())
+	if isUserError(err) {
+		return i18n.T(language, err.Error())
 	}
-	http.Error(w, message, http.StatusInternalServerError)
+	log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
+	return i18n.T(language, "error.server")
+}
+
+func (a *App) serverError(w http.ResponseWriter, r *http.Request, err error) {
+	status := http.StatusInternalServerError
+	if isUserError(err) {
+		status = http.StatusBadRequest
+	}
+	http.Error(w, translateError(r, err), status)
 }
 
 func (a *App) notFound(w http.ResponseWriter, r *http.Request) {

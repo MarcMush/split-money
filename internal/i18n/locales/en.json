@@ -14,6 +14,8 @@
   "error.invalid_family": "family is invalid",
   "error.invalid_form": "invalid form",
   "error.invalid_date": "invalid date",
+  "error.date_range_too_long": "the date range is too long",
+  "error.invalid_event": "event is invalid",
   "error.invalid_payer": "payer is invalid",
   "error.invalid_weight": "invalid parts value",
   "error.not_found": "not found",

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/MarcMush/split-money/internal/app"
 	"github.com/MarcMush/split-money/internal/store"
@@ -30,7 +31,15 @@ func main() {
 	}
 
 	log.Printf("Split Money listening on %s", address)
-	if err := http.ListenAndServe(address, application.Handler()); err != nil {
+	server := &http.Server{
+		Addr:              address,
+		Handler:           application.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	if err := server.ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
 }
