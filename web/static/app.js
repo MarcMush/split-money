@@ -20,8 +20,9 @@ document.addEventListener("change", (event) => {
 
   const attendanceAll = event.target.closest("[data-attendance-all]");
   if (attendanceAll) {
+    const selected = attendanceAll.checked;
     document.querySelectorAll("[data-attendance-day]").forEach((day) => {
-      setAttendanceDaySelected(day, attendanceAll.checked);
+      setAttendanceDaySelected(day, selected);
     });
     refreshAttendanceState();
     return;
@@ -191,7 +192,6 @@ function setAttendanceDaySelected(day, selected) {
     daySelect.checked = selected;
     daySelect.indeterminate = false;
   }
-  refreshAttendanceState();
 }
 
 function updateAttendanceDay(day) {

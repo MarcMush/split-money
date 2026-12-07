@@ -840,7 +840,7 @@ func (a *App) updateFamilyAttendance(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	http.Redirect(w, r, localizedURL(r, fmt.Sprintf("/t/%s/families/%d/attendance/edit", trip.Token, familyID)), http.StatusSeeOther)
+	http.Redirect(w, r, localizedURL(r, fmt.Sprintf("/t/%s/families/%d/edit", trip.Token, familyID)), http.StatusSeeOther)
 }
 
 func (a *App) deleteFamily(w http.ResponseWriter, r *http.Request) {
@@ -1170,7 +1170,7 @@ func (a *App) updateParticipation(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, localizedURL(r, fmt.Sprintf("/t/%s/events/%d", trip.Token, eventID)), http.StatusSeeOther)
+	http.Redirect(w, r, localizedURL(r, "/t/"+trip.Token+"/events"), http.StatusSeeOther)
 }
 
 func (a *App) deleteEvent(w http.ResponseWriter, r *http.Request) {
