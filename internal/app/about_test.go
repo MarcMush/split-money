@@ -2,8 +2,16 @@ package app
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/MarcMush/split-money/internal/update"
+)
+
+const (
+	aboutRunningCommit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	aboutMasterCommit  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 )
 
 func TestAboutPage(t *testing.T) {
@@ -37,6 +45,66 @@ func TestAboutPage(t *testing.T) {
 	status, _ = env.get(t, "/de/about")
 	if status != http.StatusNotFound {
 		t.Fatalf("unknown language about: status = %d, want 404", status)
+	}
+}
+
+func TestAboutPageShowsUpdateStatus(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"sha":"` + aboutMasterCommit + `"}`))
+	}))
+	defer server.Close()
+
+	env := newHTTPEnv(t, Build{Version: "edge", Commit: aboutRunningCommit})
+	env.app.Update = update.New(update.Config{Version: "edge", Commit: aboutRunningCommit, BaseURL: server.URL})
+
+	status, body := env.get(t, "/en/about")
+	if status != http.StatusOK {
+		t.Fatalf("about: status = %d", status)
+	}
+	for _, want := range []string{
+		"This build is behind master",
+		aboutMasterCommit[:7],
+		"update-status-outdated",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("about page does not contain %q", want)
+		}
+	}
+
+	_, body = env.get(t, "/fr/about")
+	if !strings.Contains(body, "Cette version est derrière master") {
+		t.Fatal("french about page does not translate the update status")
+	}
+}
+
+func TestAboutPageShowsCurrentRelease(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"tag_name":"v0.0.1"}`))
+	}))
+	defer server.Close()
+
+	env := newHTTPEnv(t, Build{Version: "v0.0.1", Commit: "0123456789abcdef0123456789abcdef01234567"})
+	env.app.Update = update.New(update.Config{Version: "v0.0.1", BaseURL: server.URL})
+
+	status, body := env.get(t, "/en/about")
+	if status != http.StatusOK {
+		t.Fatalf("about: status = %d", status)
+	}
+	if !strings.Contains(body, "You are running the latest release.") {
+		t.Fatal("about page does not report the current release")
+	}
+}
+
+func TestAboutPageWithDisabledUpdateCheck(t *testing.T) {
+	env := newHTTPEnv(t, Build{Version: "edge", Commit: aboutRunningCommit})
+	env.app.Update = update.New(update.Config{Version: "edge", Disabled: true})
+
+	status, body := env.get(t, "/en/about")
+	if status != http.StatusOK {
+		t.Fatalf("about: status = %d", status)
+	}
+	if !strings.Contains(body, "Update checks are disabled.") {
+		t.Fatal("about page does not report the disabled update check")
 	}
 }
 

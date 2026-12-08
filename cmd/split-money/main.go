@@ -1,14 +1,20 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/MarcMush/split-money/internal/app"
 	"github.com/MarcMush/split-money/internal/store"
+	"github.com/MarcMush/split-money/internal/update"
 )
 
 // version and commit are stamped into the binary at build time (see Dockerfile).
@@ -35,8 +41,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("initialize application: %v", err)
 	}
+	application.Update = update.New(update.Config{
+		Version:  version,
+		Commit:   commit,
+		Disabled: strings.EqualFold(strings.TrimSpace(os.Getenv("UPDATE_CHECK")), "off"),
+	})
 
-	log.Printf("Split Money listening on %s", address)
 	server := &http.Server{
 		Addr:              address,
 		Handler:           application.Handler(),
@@ -45,7 +55,20 @@ func main() {
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	if err := server.ListenAndServe(); err != nil {
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdown); err != nil {
+			log.Printf("shut down: %v", err)
+		}
+	}()
+
+	log.Printf("Split Money listening on %s", address)
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
 }

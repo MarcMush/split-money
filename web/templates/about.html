@@ -11,6 +11,13 @@
     <dd>{{if .Version}}{{.Version}}{{else}}{{t .Language "about.unknown"}}{{end}}</dd>
     <dt>{{t .Language "about.commit"}}</dt>
     <dd>{{if .Commit}}{{if .CommitURL}}<a href="{{.CommitURL}}"><code>{{.Commit}}</code></a>{{else}}<code>{{.Commit}}</code>{{end}}{{else}}{{t .Language "about.unknown"}}{{end}}</dd>
+    {{with .Update}}
+    <dt>{{t $.Language "about.update"}}</dt>
+    <dd class="update-status update-status-{{.State}}">
+      {{- t $.Language .Hint -}}
+      {{if .Latest}} <a href="{{.URL}}"><code>{{.Latest}}</code></a>{{end}}
+    </dd>
+    {{end}}
   </dl>
   <p>{{t .Language "about.check_hint"}}</p>
   <p>

@@ -17,6 +17,7 @@ This was completely vibe-coded, use at your own risk.
 - Read-only trip links for guests
 - CSV backup download and restore
 - SQLite storage and a Docker deployment
+- Update status on the About page plus a `/healthz` health check
 - English and French interface with a persistent language selector
 
 ## Translations
@@ -51,6 +52,10 @@ docker run --rm -v split-money-data:/data -v "$PWD":/backup alpine \
 Log in to `ghcr.io` first if the package is private. For local development,
 `docker compose up --build` builds `compose.yaml` from the checkout.
 
+The image declares a `HEALTHCHECK` that polls `GET /healthz`, which answers
+`200 ok` while the SQLite database is reachable, so `docker compose ps` and
+`docker ps` show the container as healthy or unhealthy.
+
 ## Localized URLs
 
 Localized pages use a language prefix:
@@ -75,6 +80,7 @@ The default database is `data/split-money.db` and the server listens on port
 - `DB_PATH`: SQLite database path
 - `PORT`: HTTP port
 - `PUBLIC_URL`: public origin used in share links, for example `https://split.example.com` (optional; set it when a reverse proxy hides the original host)
+- `UPDATE_CHECK`: set to `off` to stop the About page from asking GitHub for the latest release and commit (optional)
 
 Anyone who has a trip link can edit that trip. For private deployments, protect the
 service with your reverse proxy or network controls.

@@ -20,6 +20,7 @@ import (
 	"github.com/MarcMush/split-money/internal/i18n"
 	"github.com/MarcMush/split-money/internal/split"
 	"github.com/MarcMush/split-money/internal/store"
+	"github.com/MarcMush/split-money/internal/update"
 	"github.com/MarcMush/split-money/web"
 )
 
@@ -40,6 +41,9 @@ type App struct {
 	templates *template.Template
 	baseURL   string
 	build     Build
+
+	// Update checks the latest release and commit; nil skips the check.
+	Update *update.Checker
 }
 
 type pageData struct {
@@ -80,6 +84,7 @@ type pageData struct {
 	CommitURL        string
 	SourceURL        string
 	LatestURL        string
+	Update           *update.Status
 }
 
 type balanceView struct {
@@ -255,6 +260,7 @@ func currencySymbol(code string) (symbol string, useCode bool) {
 func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", a.root)
+	mux.HandleFunc("GET /healthz", a.health)
 	mux.HandleFunc("GET /{lang}", a.home)
 	mux.HandleFunc("GET /{lang}/about", a.aboutPage)
 	mux.HandleFunc("POST /{lang}/trips", a.createTrip)
@@ -446,7 +452,23 @@ func (a *App) aboutPage(w http.ResponseWriter, r *http.Request) {
 	if data.Commit != "" {
 		data.CommitURL = sourceURL + "/commit/" + data.Commit
 	}
+	if a.Update != nil {
+		status := a.Update.Status(r.Context())
+		data.Update = &status
+	}
 	a.render(w, r, "about.html", data)
+}
+
+// health reports whether the database is reachable, for container health checks.
+func (a *App) health(w http.ResponseWriter, r *http.Request) {
+	if err := a.store.DB.PingContext(r.Context()); err != nil {
+		log.Printf("health check: %v", err)
+		http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	io.WriteString(w, "ok\n")
 }
 
 func (a *App) root(w http.ResponseWriter, r *http.Request) {

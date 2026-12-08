@@ -435,6 +435,7 @@ type httpEnv struct {
 	server *httptest.Server
 	client *http.Client
 	csrf   string
+	app    *App
 }
 
 func newHTTPEnv(t *testing.T, builds ...Build) *httpEnv {
@@ -464,6 +465,7 @@ func newHTTPEnv(t *testing.T, builds ...Build) *httpEnv {
 	env := &httpEnv{
 		store:  database,
 		server: server,
+		app:    application,
 		client: &http.Client{
 			Jar: jar,
 			CheckRedirect: func(*http.Request, []*http.Request) error {

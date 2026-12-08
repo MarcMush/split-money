@@ -22,4 +22,7 @@ EXPOSE 8080
 ENV DB_PATH=/app/data/split-money.db
 ENV PORT=8080
 
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD wget -q -O /dev/null "http://127.0.0.1:${PORT:-8080}/healthz" || exit 1
+
 CMD ["/app/split-money"]

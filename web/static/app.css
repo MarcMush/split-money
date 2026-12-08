@@ -397,6 +397,9 @@ button.secondary {
 .about-meta dd { margin: 0; min-width: 0; }
 .about-meta code { word-break: break-all; }
 
+.update-status-current { color: #15803d; }
+.update-status-outdated { color: #b45309; }
+
 .readonly-banner {
   margin: 0;
   padding: 0.75rem 1.25rem;

@@ -8,6 +8,7 @@ services:
     #   DB_PATH: /app/data/split-money.db
     #   PORT: "8080"
     #   PUBLIC_URL: https://split.example.com
+    #   UPDATE_CHECK: "off"
     volumes:
       - data:/app/data
 
