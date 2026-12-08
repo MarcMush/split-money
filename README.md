@@ -53,8 +53,10 @@ Log in to `ghcr.io` first if the package is private. For local development,
 `docker compose up --build` builds `compose.yaml` from the checkout.
 
 The image declares a `HEALTHCHECK` that polls `GET /healthz`, which answers
-`200 ok` while the SQLite database is reachable, so `docker compose ps` and
-`docker ps` show the container as healthy or unhealthy.
+`200 ok` while the SQLite database is reachable and its directory writable, so
+`docker compose ps` and `docker ps` show the container as healthy or unhealthy.
+A read-only data volume therefore turns the container unhealthy instead of
+failing only when someone saves.
 
 ## Localized URLs
 

@@ -431,17 +431,19 @@ var mutationRoutes = []mutationRoute{
 }
 
 type httpEnv struct {
-	store  *store.Store
-	server *httptest.Server
-	client *http.Client
-	csrf   string
-	app    *App
+	store   *store.Store
+	server  *httptest.Server
+	client  *http.Client
+	csrf    string
+	app     *App
+	dataDir string
 }
 
 func newHTTPEnv(t *testing.T, builds ...Build) *httpEnv {
 	t.Helper()
 
-	database, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	dataDir := t.TempDir()
+	database, err := store.Open(filepath.Join(dataDir, "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -463,9 +465,10 @@ func newHTTPEnv(t *testing.T, builds ...Build) *httpEnv {
 		t.Fatalf("cookie jar: %v", err)
 	}
 	env := &httpEnv{
-		store:  database,
-		server: server,
-		app:    application,
+		store:   database,
+		server:  server,
+		app:     application,
+		dataDir: dataDir,
 		client: &http.Client{
 			Jar: jar,
 			CheckRedirect: func(*http.Request, []*http.Request) error {

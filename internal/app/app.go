@@ -459,11 +459,17 @@ func (a *App) aboutPage(w http.ResponseWriter, r *http.Request) {
 	a.render(w, r, "about.html", data)
 }
 
-// health reports whether the database is reachable, for container health checks.
+// health reports whether the database is reachable and writable, for container
+// health checks.
 func (a *App) health(w http.ResponseWriter, r *http.Request) {
 	if err := a.store.DB.PingContext(r.Context()); err != nil {
 		log.Printf("health check: %v", err)
 		http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if err := a.store.CheckWritable(); err != nil {
+		log.Printf("health check: data directory not writable: %v", err)
+		http.Error(w, "data directory not writable", http.StatusServiceUnavailable)
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")

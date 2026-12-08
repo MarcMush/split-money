@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -14,7 +16,8 @@ import (
 )
 
 type Store struct {
-	DB *sql.DB
+	DB   *sql.DB
+	path string
 }
 
 type Trip struct {
@@ -234,7 +237,7 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 
-	store := &Store{DB: db}
+	store := &Store{DB: db, path: path}
 	if err := store.initializeSchema(); err != nil {
 		db.Close()
 		return nil, err
@@ -244,6 +247,21 @@ func Open(path string) (*Store, error) {
 
 func (s *Store) Close() error {
 	return s.DB.Close()
+}
+
+// CheckWritable reports whether the data directory accepts new files. SQLite
+// writes its journal beside the database, so a read-only mount would otherwise
+// keep answering pings while every change fails.
+func (s *Store) CheckWritable() error {
+	probe, err := os.CreateTemp(filepath.Dir(s.path), ".write-check-*")
+	if err != nil {
+		return err
+	}
+	name := probe.Name()
+	if err := probe.Close(); err != nil {
+		return err
+	}
+	return os.Remove(name)
 }
 
 func (s *Store) initializeSchema() error {

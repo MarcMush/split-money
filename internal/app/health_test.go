@@ -2,6 +2,8 @@ package app
 
 import (
 	"net/http"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -26,5 +28,22 @@ func TestHealthzWhenDatabaseIsClosed(t *testing.T) {
 	status, _ := env.get(t, "/healthz")
 	if status != http.StatusServiceUnavailable {
 		t.Fatalf("healthz: status = %d, want 503", status)
+	}
+}
+
+func TestHealthzWhenDataDirectoryIsReadOnly(t *testing.T) {
+	env := newHTTPEnv(t)
+
+	if err := os.Chmod(env.dataDir, 0o500); err != nil {
+		t.Fatalf("chmod data directory: %v", err)
+	}
+	t.Cleanup(func() { os.Chmod(env.dataDir, 0o700) })
+
+	status, body := env.get(t, "/healthz")
+	if status != http.StatusServiceUnavailable {
+		t.Fatalf("healthz: status = %d, want 503", status)
+	}
+	if !strings.Contains(body, "not writable") {
+		t.Fatalf("healthz: body = %q", body)
 	}
 }
