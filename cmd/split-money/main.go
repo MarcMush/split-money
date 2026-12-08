@@ -13,7 +13,7 @@ import (
 
 func main() {
 	dbPath := env("DB_PATH", "data/split-money.db")
-	address := env("ADDRESS", ":8080")
+	address := ":" + env("PORT", "8080")
 
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 		log.Fatalf("create database directory: %v", err)

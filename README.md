@@ -34,7 +34,7 @@ To add another language:
 `edge` follows `master`.
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/MarcMush/split-money/master/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/MarcMush/split-money/master/docker-compose.yaml
 docker compose pull && docker compose up -d
 ```
 
@@ -67,11 +67,11 @@ Install Go 1.26 or newer, then:
 go run ./cmd/split-money
 ```
 
-The default database is `data/split-money.db` and the default address is `:8080`.
-Environment variables:
+The default database is `data/split-money.db` and the server listens on port
+`8080`. Environment variables:
 
 - `DB_PATH`: SQLite database path
-- `ADDRESS`: HTTP listen address
+- `PORT`: HTTP port
 
 Anyone who has a trip link can edit that trip. For private deployments, protect the
 service with your reverse proxy or network controls.

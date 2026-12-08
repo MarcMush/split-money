@@ -1,0 +1,12 @@
+services:
+  split-money:
+    image: ghcr.io/marcmush/split-money:latest
+    restart: unless-stopped
+    ports:
+      - "28080:8080"
+    volumes:
+      - data:/app/data
+
+volumes:
+  data:
+    name: split-money-data

@@ -16,6 +16,6 @@ RUN mkdir -p /app/data && chown -R splitmoney:splitmoney /app
 USER splitmoney
 EXPOSE 8080
 ENV DB_PATH=/app/data/split-money.db
-ENV ADDRESS=:8080
+ENV PORT=8080
 
 CMD ["/app/split-money"]
