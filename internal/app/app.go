@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MarcMush/split-money/internal/backup"
 	"github.com/MarcMush/split-money/internal/i18n"
 	"github.com/MarcMush/split-money/internal/split"
 	"github.com/MarcMush/split-money/internal/store"
@@ -55,6 +57,9 @@ type pageData struct {
 	Settlements      []settlementView
 	Transfers        []transferView
 	Error            string
+	ReadOnly         bool
+	EditURL          string
+	ReadOnlyURL      string
 }
 
 type balanceView struct {
@@ -224,6 +229,8 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /", a.root)
 	mux.HandleFunc("GET /{lang}", a.home)
 	mux.HandleFunc("POST /{lang}/trips", a.createTrip)
+	mux.HandleFunc("POST /{lang}/trips/import", a.importBackup)
+	mux.HandleFunc("POST /{lang}/trips/import-audit", a.importAudit)
 
 	mux.HandleFunc("GET /{lang}/t/{token}", a.dashboard)
 	mux.HandleFunc("GET /{lang}/t/{token}/settlements", a.settlementsPage)
@@ -255,6 +262,8 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /{lang}/t/{token}/bills/{id}/delete", a.deleteBill)
 	mux.HandleFunc("GET /{lang}/t/{token}/audit", a.auditPage)
 	mux.HandleFunc("GET /{lang}/t/{token}/recovery", a.recoveryPage)
+	mux.HandleFunc("GET /{lang}/t/{token}/backup", a.exportBackup)
+	mux.HandleFunc("GET /{lang}/t/{token}/audit/export", a.exportAudit)
 	mux.HandleFunc("POST /{lang}/t/{token}/restore/{type}/{id}", a.restoreEntity)
 
 	mux.HandleFunc("GET /t/{token}", a.legacyTripRedirect)
@@ -296,10 +305,18 @@ func (a *App) middleware(next http.Handler) http.Handler {
 		}
 
 		if r.Method == http.MethodPost {
-			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-			if err := r.ParseForm(); err != nil {
-				http.Error(w, i18n.T(language, "error.invalid_form"), http.StatusBadRequest)
-				return
+			if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+				r.Body = http.MaxBytesReader(w, r.Body, 32<<20)
+				if err := r.ParseMultipartForm(8 << 20); err != nil {
+					http.Error(w, i18n.T(language, "error.invalid_form"), http.StatusBadRequest)
+					return
+				}
+			} else {
+				r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+				if err := r.ParseForm(); err != nil {
+					http.Error(w, i18n.T(language, "error.invalid_form"), http.StatusBadRequest)
+					return
+				}
 			}
 			submitted := r.FormValue("csrf")
 			if subtle.ConstantTimeCompare([]byte(submitted), []byte(csrf.Value)) != 1 {
@@ -363,6 +380,9 @@ func (a *App) render(w http.ResponseWriter, r *http.Request, name string, data p
 	data.Page = strings.TrimSuffix(name, ".html") + "_content"
 	data.Language = i18n.FromRequest(r)
 	data.CurrentPath = r.URL.EscapedPath()
+	if a.isReadOnly(r) {
+		data.ReadOnly = true
+	}
 
 	var body bytes.Buffer
 	if err := a.templates.ExecuteTemplate(&body, name, data); err != nil {
@@ -406,17 +426,80 @@ func (a *App) createTrip(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/"+language+"/t/"+trip.Token, http.StatusSeeOther)
 }
 
+// tripFromRequest resolves the trip behind a token. The editing token allows
+// every method; the read-only token allows only reads.
 func (a *App) tripFromRequest(w http.ResponseWriter, r *http.Request) (store.Trip, bool) {
 	if language := r.PathValue("lang"); language != "" && !i18n.Supported(language) {
 		a.notFound(w, r)
 		return store.Trip{}, false
 	}
-	trip, err := a.store.GetTripByToken(r.PathValue("token"))
+	token := r.PathValue("token")
+	trip, err := a.store.GetTripByToken(token)
+	if err == nil {
+		return trip, true
+	}
+	trip, err = a.store.GetTripByReadToken(token)
 	if err != nil {
 		a.notFound(w, r)
 		return store.Trip{}, false
 	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, i18n.T(i18n.FromRequest(r), "error.read_only"), http.StatusForbidden)
+		return store.Trip{}, false
+	}
 	return trip, true
+}
+
+// editableTripFromRequest is tripFromRequest for pages only editors may see.
+func (a *App) editableTripFromRequest(w http.ResponseWriter, r *http.Request) (store.Trip, bool) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return store.Trip{}, false
+	}
+	if a.isReadOnly(r) {
+		a.notFound(w, r)
+		return store.Trip{}, false
+	}
+	return trip, true
+}
+
+// isReadOnly reports whether the request token is a trip's read-only token.
+func (a *App) isReadOnly(r *http.Request) bool {
+	readOnly, err := a.store.IsReadToken(r.PathValue("token"))
+	return err == nil && readOnly
+}
+
+func absoluteURL(r *http.Request, path string) string {
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host + path
+}
+
+func fileSlug(name string) string {
+	var builder strings.Builder
+	for _, character := range strings.ToLower(name) {
+		switch {
+		case character >= 'a' && character <= 'z', character >= '0' && character <= '9':
+			builder.WriteRune(character)
+		case character == ' ' || character == '-' || character == '_':
+			builder.WriteByte('-')
+		}
+	}
+	slug := strings.Trim(builder.String(), "-")
+	if slug == "" {
+		slug = "trip"
+	}
+	return slug
+}
+
+func backupFilename(name string) string {
+	return "split-money-" + fileSlug(name) + ".zip"
+}
+
+func auditFilename(name string) string {
+	return "split-money-" + fileSlug(name) + "-audit.csv"
 }
 
 func (a *App) legacyTripRedirect(w http.ResponseWriter, r *http.Request) {
@@ -466,11 +549,125 @@ func (a *App) dashboard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) tripSettingsPage(w http.ResponseWriter, r *http.Request) {
-	trip, ok := a.tripFromRequest(w, r)
+	trip, ok := a.editableTripFromRequest(w, r)
 	if !ok {
 		return
 	}
-	a.render(w, r, "trip_settings.html", pageData{Trip: trip})
+	a.render(w, r, "trip_settings.html", pageData{
+		Trip:        trip,
+		EditURL:     absoluteURL(r, localizedURL(r, "/t/"+trip.Token)),
+		ReadOnlyURL: absoluteURL(r, localizedURL(r, "/t/"+trip.ReadToken)),
+	})
+}
+
+func (a *App) exportBackup(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.editableTripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	data, err := a.store.ExportBackup(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	archive, err := backup.Write(data)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+backupFilename(trip.Name)+`"`)
+	w.Header().Set("Cache-Control", "no-store")
+	if _, err := w.Write(archive); err != nil {
+		log.Printf("write backup: %v", err)
+	}
+}
+
+func (a *App) exportAudit(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.editableTripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	records, err := a.store.ListAudit(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	// ListAudit returns newest first; the CSV is replayed top to bottom.
+	for left, right := 0, len(records)-1; left < right; left, right = left+1, right-1 {
+		records[left], records[right] = records[right], records[left]
+	}
+	content, err := backup.WriteAudit(records)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+auditFilename(trip.Name)+`"`)
+	w.Header().Set("Cache-Control", "no-store")
+	if _, err := w.Write(content); err != nil {
+		log.Printf("write audit log: %v", err)
+	}
+}
+
+func (a *App) importAudit(w http.ResponseWriter, r *http.Request) {
+	language := r.PathValue("lang")
+	if !i18n.Supported(language) {
+		a.notFound(w, r)
+		return
+	}
+	file, _, err := r.FormFile("audit")
+	if err != nil {
+		a.render(w, r, "home.html", pageData{Error: i18n.T(language, "error.invalid_audit")})
+		return
+	}
+	defer file.Close()
+	content, err := io.ReadAll(io.LimitReader(file, 32<<20))
+	if err != nil {
+		a.render(w, r, "home.html", pageData{Error: i18n.T(language, "error.invalid_audit")})
+		return
+	}
+	records, err := backup.ReadAudit(content)
+	if err != nil {
+		a.render(w, r, "home.html", pageData{Error: i18n.T(language, "error.invalid_audit")})
+		return
+	}
+	trip, err := a.store.ImportAudit(records)
+	if err != nil {
+		a.render(w, r, "home.html", pageData{Error: translateError(r, err)})
+		return
+	}
+	http.Redirect(w, r, "/"+language+"/t/"+trip.Token, http.StatusSeeOther)
+}
+
+func (a *App) importBackup(w http.ResponseWriter, r *http.Request) {
+	language := r.PathValue("lang")
+	if !i18n.Supported(language) {
+		a.notFound(w, r)
+		return
+	}
+	file, _, err := r.FormFile("backup")
+	if err != nil {
+		a.render(w, r, "home.html", pageData{Error: i18n.T(language, "error.invalid_backup")})
+		return
+	}
+	defer file.Close()
+	content, err := io.ReadAll(io.LimitReader(file, 32<<20))
+	if err != nil {
+		a.render(w, r, "home.html", pageData{Error: i18n.T(language, "error.invalid_backup")})
+		return
+	}
+	data, err := backup.Read(content)
+	if err != nil {
+		a.render(w, r, "home.html", pageData{Error: i18n.T(language, "error.invalid_backup")})
+		return
+	}
+	trip, err := a.store.ImportBackup(data)
+	if err != nil {
+		a.render(w, r, "home.html", pageData{Error: translateError(r, err)})
+		return
+	}
+	http.Redirect(w, r, "/"+language+"/t/"+trip.Token, http.StatusSeeOther)
 }
 
 func (a *App) updateTrip(w http.ResponseWriter, r *http.Request) {
@@ -530,7 +727,7 @@ func (a *App) familiesPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) familyNewPage(w http.ResponseWriter, r *http.Request) {
-	trip, ok := a.tripFromRequest(w, r)
+	trip, ok := a.editableTripFromRequest(w, r)
 	if !ok {
 		return
 	}
@@ -576,7 +773,7 @@ func (a *App) familyMembersEditPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) familyEditData(w http.ResponseWriter, r *http.Request) (store.Trip, store.Family, []store.Person, []attendanceGroup, bool) {
-	trip, ok := a.tripFromRequest(w, r)
+	trip, ok := a.editableTripFromRequest(w, r)
 	if !ok {
 		return store.Trip{}, store.Family{}, nil, nil, false
 	}
@@ -1010,7 +1207,7 @@ func (a *App) buildEventSummaries(tripID int64, events []store.Event) ([]eventSu
 }
 
 func (a *App) eventNewPage(w http.ResponseWriter, r *http.Request) {
-	trip, ok := a.tripFromRequest(w, r)
+	trip, ok := a.editableTripFromRequest(w, r)
 	if !ok {
 		return
 	}
@@ -1313,7 +1510,7 @@ func (a *App) billsPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) billNewPage(w http.ResponseWriter, r *http.Request) {
-	trip, ok := a.tripFromRequest(w, r)
+	trip, ok := a.editableTripFromRequest(w, r)
 	if !ok {
 		return
 	}
@@ -1543,7 +1740,7 @@ func (a *App) deleteTransfer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) recoveryPage(w http.ResponseWriter, r *http.Request) {
-	trip, ok := a.tripFromRequest(w, r)
+	trip, ok := a.editableTripFromRequest(w, r)
 	if !ok {
 		return
 	}

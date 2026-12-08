@@ -5,10 +5,12 @@
 {{define "events_content"}}
 <div class="page-heading">
   <h1>{{t .Language "events.title"}}</h1>
+  {{if not .ReadOnly}}
   <div class="button-row">
     <a class="button" href="/{{.Language}}/t/{{.Trip.Token}}/events/new">{{t .Language "events.add"}}</a>
     <a class="button secondary" href="/{{.Language}}/t/{{.Trip.Token}}/events/new?kind=daily">{{t .Language "events.add_daily"}}</a>
   </div>
+  {{end}}
 </div>
 
 {{if .DayGroups}}

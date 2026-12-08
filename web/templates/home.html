@@ -28,4 +28,30 @@
     <button type="submit">{{t .Language "trip.create"}}</button>
   </form>
 </section>
+
+<section class="narrow">
+  <h2>{{t .Language "backup.restore_title"}}</h2>
+  <p>{{t .Language "backup.restore_hint"}}</p>
+  <form method="post" action="/{{.Language}}/trips/import" enctype="multipart/form-data" class="form-grid">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>
+      {{t .Language "backup.file"}}
+      <input type="file" name="backup" accept=".zip,application/zip" required>
+    </label>
+    <button type="submit">{{t .Language "backup.restore"}}</button>
+  </form>
+</section>
+
+<section class="narrow">
+  <h2>{{t .Language "audit.import_title"}}</h2>
+  <p>{{t .Language "audit.import_hint"}}</p>
+  <form method="post" action="/{{.Language}}/trips/import-audit" enctype="multipart/form-data" class="form-grid">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>
+      {{t .Language "audit.file"}}
+      <input type="file" name="audit" accept=".csv,text/csv" required>
+    </label>
+    <button type="submit">{{t .Language "audit.import"}}</button>
+  </form>
+</section>
 {{end}}

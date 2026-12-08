@@ -8,10 +8,12 @@
     <p class="eyebrow">{{.Event.Date}} - {{eventType .Language .Event.Type}}</p>
     <h1>{{.Event.Name}}</h1>
   </div>
+  {{if not .ReadOnly}}
   <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/events/{{.Event.ID}}/delete" onsubmit="return confirm('{{t .Language "confirm.delete_event"}}')">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <button class="danger" type="submit">{{t .Language "event.delete"}}</button>
   </form>
+  {{end}}
 </div>
 
 <section class="card">
@@ -41,6 +43,23 @@
 
 <section class="card">
   <h2>{{t .Language "participation.title"}}</h2>
+  {{if .ReadOnly}}
+  <ul class="compact-summary">
+    {{range .Families}}
+      {{$family := .}}
+      {{if index $.FamilyChecked .ID}}
+      <li>
+        <strong>{{.Name}}</strong>
+        {{if eq .PaymentMode "together"}}
+          <span>{{weight (index $.FamilyWeights .ID)}} {{t $.Language "participation.part"}}</span>
+        {{else}}
+          {{range $.People}}{{if eq .FamilyID $family.ID}}{{if index $.PersonWeights .ID}}<span>{{.Name}} ({{weight (index $.PersonWeights .ID)}})</span>{{end}}{{end}}{{end}}
+        {{end}}
+      </li>
+      {{end}}
+    {{end}}
+  </ul>
+  {{else}}
   <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/events/{{.Event.ID}}/participation">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     {{range .Families}}
@@ -74,5 +93,6 @@
     {{end}}
     <button type="submit">{{t .Language "participation.save"}}</button>
   </form>
+  {{end}}
 </section>
 {{end}}

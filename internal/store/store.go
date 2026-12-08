@@ -20,6 +20,7 @@ type Store struct {
 type Trip struct {
 	ID        int64
 	Token     string
+	ReadToken string
 	Name      string
 	StartDate string
 	EndDate   string
@@ -199,6 +200,21 @@ func scanParticipation(scanner rowScanner) (Participation, error) {
 	return participation, err
 }
 
+func scanTrip(scanner rowScanner) (Trip, error) {
+	var trip Trip
+	err := scanner.Scan(
+		&trip.ID,
+		&trip.Token,
+		&trip.ReadToken,
+		&trip.Name,
+		&trip.StartDate,
+		&trip.EndDate,
+		&trip.Currency,
+		&trip.DeletedAt,
+	)
+	return trip, err
+}
+
 func Open(path string) (*Store, error) {
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -235,6 +251,7 @@ func (s *Store) initializeSchema() error {
 		`CREATE TABLE IF NOT EXISTS trips (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			token TEXT NOT NULL UNIQUE,
+			read_token TEXT NOT NULL DEFAULT '',
 			name TEXT NOT NULL,
 			start_date TEXT NOT NULL,
 			end_date TEXT NOT NULL,
@@ -371,7 +388,71 @@ func (s *Store) initializeSchema() error {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return s.migrate()
+}
+
+// migrate upgrades databases created before a column existed.
+func (s *Store) migrate() error {
+	if err := s.ensureColumn("trips", "read_token", `ALTER TABLE trips ADD COLUMN read_token TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	rows, err := s.DB.Query(`SELECT id FROM trips WHERE read_token = ''`)
+	if err != nil {
+		return err
+	}
+	ids := make([]int64, 0)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		token, err := randomToken()
+		if err != nil {
+			return err
+		}
+		if _, err := s.DB.Exec(`UPDATE trips SET read_token = ? WHERE id = ?`, token, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ensureColumn adds a column to an existing table. statement is always a
+// literal used by this package.
+func (s *Store) ensureColumn(table, column, statement string) error {
+	rows, err := s.DB.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, columnType string
+		var notNull, primaryKey int
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = s.DB.Exec(statement)
+	return err
 }
 
 func randomToken() (string, error) {
@@ -427,6 +508,10 @@ func (s *Store) CreateTrip(name, startDate, endDate, currency string) (Trip, err
 	if err != nil {
 		return Trip{}, err
 	}
+	readToken, err := randomToken()
+	if err != nil {
+		return Trip{}, err
+	}
 	name = strings.TrimSpace(name)
 	currency = strings.ToUpper(strings.TrimSpace(currency))
 	if name == "" || currency == "" {
@@ -440,9 +525,9 @@ func (s *Store) CreateTrip(name, startDate, endDate, currency string) (Trip, err
 		return Trip{}, err
 	}
 	result, err := tx.Exec(
-		`INSERT INTO trips(token, name, start_date, end_date, currency, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?)`,
-		token, name, startDate, endDate, currency, nowUnix(),
+		`INSERT INTO trips(token, read_token, name, start_date, end_date, currency, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		token, readToken, name, startDate, endDate, currency, nowUnix(),
 	)
 	if err != nil {
 		tx.Rollback()
@@ -453,7 +538,7 @@ func (s *Store) CreateTrip(name, startDate, endDate, currency string) (Trip, err
 		tx.Rollback()
 		return Trip{}, err
 	}
-	trip := Trip{ID: id, Token: token, Name: name, StartDate: startDate, EndDate: endDate, Currency: currency}
+	trip := Trip{ID: id, Token: token, ReadToken: readToken, Name: name, StartDate: startDate, EndDate: endDate, Currency: currency}
 	if err := s.auditTx(tx, id, "create", "trip", id, nil, trip); err != nil {
 		tx.Rollback()
 		return Trip{}, err
@@ -466,13 +551,33 @@ func (s *Store) CreateTrip(name, startDate, endDate, currency string) (Trip, err
 
 func (s *Store) GetTripByToken(token string) (Trip, error) {
 	row := s.DB.QueryRow(
-		`SELECT id, token, name, start_date, end_date, currency, deleted_at
+		`SELECT id, token, read_token, name, start_date, end_date, currency, deleted_at
 		 FROM trips WHERE token = ? AND deleted_at = 0`,
 		token,
 	)
-	var trip Trip
-	err := row.Scan(&trip.ID, &trip.Token, &trip.Name, &trip.StartDate, &trip.EndDate, &trip.Currency, &trip.DeletedAt)
-	return trip, err
+	return scanTrip(row)
+}
+
+func (s *Store) GetTripByReadToken(token string) (Trip, error) {
+	row := s.DB.QueryRow(
+		`SELECT id, token, read_token, name, start_date, end_date, currency, deleted_at
+		 FROM trips WHERE read_token = ? AND read_token <> '' AND deleted_at = 0`,
+		token,
+	)
+	return scanTrip(row)
+}
+
+// IsReadToken reports whether token is a read-only token of a live trip.
+func (s *Store) IsReadToken(token string) (bool, error) {
+	if token == "" {
+		return false, nil
+	}
+	var count int
+	err := s.DB.QueryRow(
+		`SELECT COUNT(*) FROM trips WHERE read_token = ? AND read_token <> '' AND deleted_at = 0`,
+		token,
+	).Scan(&count)
+	return count > 0, err
 }
 
 func (s *Store) UpdateTrip(tripID int64, name, startDate, endDate, currency string) error {
@@ -511,13 +616,11 @@ func (s *Store) UpdateTrip(tripID int64, name, startDate, endDate, currency stri
 
 func (s *Store) getTripByID(tripID int64) (Trip, error) {
 	row := s.DB.QueryRow(
-		`SELECT id, token, name, start_date, end_date, currency, deleted_at
+		`SELECT id, token, read_token, name, start_date, end_date, currency, deleted_at
 		 FROM trips WHERE id = ?`,
 		tripID,
 	)
-	var trip Trip
-	err := row.Scan(&trip.ID, &trip.Token, &trip.Name, &trip.StartDate, &trip.EndDate, &trip.Currency, &trip.DeletedAt)
-	return trip, err
+	return scanTrip(row)
 }
 
 func validDateRange(startDate, endDate string) error {
@@ -694,11 +797,36 @@ func (s *Store) UpdateFamily(tripID, familyID int64, name string, memberCount in
 				tx.Rollback()
 				return err
 			}
+			payer := Person{
+				ID: after.DefaultPayerID, TripID: tripID, FamilyID: familyID,
+				Name: after.Name, IsHouseholdPayer: true, DefaultWeightMicro: 1000000,
+			}
+			if err := s.auditTx(tx, tripID, "create", "person", payer.ID, nil, payer); err != nil {
+				tx.Rollback()
+				return err
+			}
 		} else {
+			payerBefore, err := scanPerson(tx.QueryRow(
+				`SELECT id, trip_id, family_id, name, is_household_payer, default_weight_micro,
+				        arrival_date, departure_date, deleted_at
+				 FROM people WHERE id = ? AND trip_id = ?`,
+				before.DefaultPayerID, tripID,
+			))
+			if err != nil {
+				tx.Rollback()
+				return err
+			}
 			if _, err := tx.Exec(
 				`UPDATE people SET name = ?, is_household_payer = 1 WHERE id = ? AND family_id = ?`,
 				after.Name, before.DefaultPayerID, familyID,
 			); err != nil {
+				tx.Rollback()
+				return err
+			}
+			payerAfter := payerBefore
+			payerAfter.Name = after.Name
+			payerAfter.IsHouseholdPayer = true
+			if err := s.auditTx(tx, tripID, "update", "person", payerBefore.ID, payerBefore, payerAfter); err != nil {
 				tx.Rollback()
 				return err
 			}
@@ -1036,6 +1164,9 @@ func (s *Store) createEventInSeriesTx(tx *sql.Tx, tripID int64, name, date, even
 	if err := s.addDefaultParticipationsTx(tx, tripID, id, date); err != nil {
 		return Event{}, err
 	}
+	if err := s.auditEventParticipationsTx(tx, tripID, id); err != nil {
+		return Event{}, err
+	}
 	return event, nil
 }
 
@@ -1313,6 +1444,12 @@ func (s *Store) SetFamilyDateAttendance(tripID, familyID int64, date string, tog
 			}
 		}
 	}
+	for _, eventID := range eventIDs {
+		if err := s.auditEventParticipationsTx(tx, tripID, eventID); err != nil {
+			tx.Rollback()
+			return err
+		}
+	}
 	if err := s.auditTx(
 		tx,
 		tripID,
@@ -1393,6 +1530,10 @@ func (s *Store) SetFamilyEventAttendance(tripID, familyID, eventID, togetherWeig
 				return err
 			}
 		}
+	}
+	if err := s.auditEventParticipationsTx(tx, tripID, eventID); err != nil {
+		tx.Rollback()
+		return err
 	}
 	if err := s.auditTx(
 		tx,
@@ -1727,7 +1868,7 @@ func (s *Store) CreateBill(
 		AmountCents:     amountCents,
 		Note:            note,
 	}
-	if err := s.auditTx(tx, tripID, "create", "bill", id, nil, bill); err != nil {
+	if err := s.auditTx(tx, tripID, "create", "bill", id, nil, billAuditSnapshot{Bill: bill, EventIDs: eventIDs}); err != nil {
 		tx.Rollback()
 		return Bill{}, err
 	}
@@ -2105,4 +2246,494 @@ func (s *Store) ListAudit(tripID int64) ([]AuditRecord, error) {
 		records = append(records, record)
 	}
 	return records, rows.Err()
+}
+
+// BackupData is a complete copy of one trip. It backs the CSV export and
+// import; identifiers refer to the exported trip and are remapped on import.
+type BackupData struct {
+	Trip               Trip
+	Families           []Family
+	People             []Person
+	Events             []Event
+	Participations     []Participation
+	AttendanceDefaults []AttendanceDefault
+	Bills              []Bill
+	BillEvents         []BillEvent
+	Transfers          []Transfer
+}
+
+// ExportBackup reads every row of a trip, including soft-deleted ones, so a
+// restore keeps the recovery history.
+func (s *Store) ExportBackup(tripID int64) (BackupData, error) {
+	trip, err := s.getTripByID(tripID)
+	if err != nil {
+		return BackupData{}, err
+	}
+	data := BackupData{Trip: trip}
+
+	familyRows, err := s.DB.Query(
+		`SELECT id, trip_id, name, payment_mode, COALESCE(default_payer_id, 0),
+		        member_count, arrival_date, departure_date, deleted_at
+		 FROM families WHERE trip_id = ? ORDER BY id`,
+		tripID,
+	)
+	if err != nil {
+		return BackupData{}, err
+	}
+	for familyRows.Next() {
+		family, err := scanFamily(familyRows)
+		if err != nil {
+			familyRows.Close()
+			return BackupData{}, err
+		}
+		data.Families = append(data.Families, family)
+	}
+	familyRows.Close()
+	if err := familyRows.Err(); err != nil {
+		return BackupData{}, err
+	}
+
+	personRows, err := s.DB.Query(
+		`SELECT id, trip_id, family_id, name, is_household_payer, default_weight_micro,
+		        arrival_date, departure_date, deleted_at
+		 FROM people WHERE trip_id = ? ORDER BY id`,
+		tripID,
+	)
+	if err != nil {
+		return BackupData{}, err
+	}
+	for personRows.Next() {
+		person, err := scanPerson(personRows)
+		if err != nil {
+			personRows.Close()
+			return BackupData{}, err
+		}
+		data.People = append(data.People, person)
+	}
+	personRows.Close()
+	if err := personRows.Err(); err != nil {
+		return BackupData{}, err
+	}
+
+	eventRows, err := s.DB.Query(
+		`SELECT id, trip_id, name, event_date, event_type, series_id, deleted_at
+		 FROM events WHERE trip_id = ? ORDER BY id`,
+		tripID,
+	)
+	if err != nil {
+		return BackupData{}, err
+	}
+	for eventRows.Next() {
+		event, err := scanEvent(eventRows)
+		if err != nil {
+			eventRows.Close()
+			return BackupData{}, err
+		}
+		data.Events = append(data.Events, event)
+	}
+	eventRows.Close()
+	if err := eventRows.Err(); err != nil {
+		return BackupData{}, err
+	}
+
+	participationRows, err := s.DB.Query(
+		`SELECT id, trip_id, event_id, family_id, COALESCE(person_id, 0), weight_micro, deleted_at
+		 FROM participations WHERE trip_id = ? ORDER BY id`,
+		tripID,
+	)
+	if err != nil {
+		return BackupData{}, err
+	}
+	for participationRows.Next() {
+		participation, err := scanParticipation(participationRows)
+		if err != nil {
+			participationRows.Close()
+			return BackupData{}, err
+		}
+		data.Participations = append(data.Participations, participation)
+	}
+	participationRows.Close()
+	if err := participationRows.Err(); err != nil {
+		return BackupData{}, err
+	}
+
+	attendanceRows, err := s.DB.Query(
+		`SELECT trip_id, family_id, person_id, event_date, selected, weight_micro
+		 FROM attendance_defaults WHERE trip_id = ? ORDER BY event_date, family_id, person_id`,
+		tripID,
+	)
+	if err != nil {
+		return BackupData{}, err
+	}
+	for attendanceRows.Next() {
+		var value AttendanceDefault
+		var selected int
+		if err := attendanceRows.Scan(
+			&value.TripID, &value.FamilyID, &value.PersonID,
+			&value.Date, &selected, &value.WeightMicro,
+		); err != nil {
+			attendanceRows.Close()
+			return BackupData{}, err
+		}
+		value.Selected = selected == 1
+		data.AttendanceDefaults = append(data.AttendanceDefaults, value)
+	}
+	attendanceRows.Close()
+	if err := attendanceRows.Err(); err != nil {
+		return BackupData{}, err
+	}
+
+	billRows, err := s.DB.Query(
+		`SELECT id, trip_id, description, bill_date, payer_person_id,
+		        amount_mode, unit_amount_cents, amount_cents, note, deleted_at
+		 FROM bills WHERE trip_id = ? ORDER BY id`,
+		tripID,
+	)
+	if err != nil {
+		return BackupData{}, err
+	}
+	for billRows.Next() {
+		var bill Bill
+		if err := billRows.Scan(
+			&bill.ID, &bill.TripID, &bill.Description, &bill.BillDate,
+			&bill.PayerPersonID, &bill.AmountMode, &bill.UnitAmountCents,
+			&bill.AmountCents, &bill.Note, &bill.DeletedAt,
+		); err != nil {
+			billRows.Close()
+			return BackupData{}, err
+		}
+		data.Bills = append(data.Bills, bill)
+	}
+	billRows.Close()
+	if err := billRows.Err(); err != nil {
+		return BackupData{}, err
+	}
+
+	billEventRows, err := s.DB.Query(
+		`SELECT be.bill_id, be.event_id
+		 FROM bill_events be
+		 JOIN bills b ON b.id = be.bill_id
+		 WHERE b.trip_id = ? ORDER BY be.bill_id, be.event_id`,
+		tripID,
+	)
+	if err != nil {
+		return BackupData{}, err
+	}
+	for billEventRows.Next() {
+		var link BillEvent
+		if err := billEventRows.Scan(&link.BillID, &link.EventID); err != nil {
+			billEventRows.Close()
+			return BackupData{}, err
+		}
+		data.BillEvents = append(data.BillEvents, link)
+	}
+	billEventRows.Close()
+	if err := billEventRows.Err(); err != nil {
+		return BackupData{}, err
+	}
+
+	transferRows, err := s.DB.Query(
+		`SELECT id, trip_id, from_person_id, to_person_id, amount_cents, note, deleted_at, created_at
+		 FROM transfers WHERE trip_id = ? ORDER BY id`,
+		tripID,
+	)
+	if err != nil {
+		return BackupData{}, err
+	}
+	for transferRows.Next() {
+		var transfer Transfer
+		if err := transferRows.Scan(
+			&transfer.ID, &transfer.TripID, &transfer.FromPersonID, &transfer.ToPersonID,
+			&transfer.AmountCents, &transfer.Note, &transfer.DeletedAt, &transfer.CreatedAt,
+		); err != nil {
+			transferRows.Close()
+			return BackupData{}, err
+		}
+		data.Transfers = append(data.Transfers, transfer)
+	}
+	transferRows.Close()
+	if err := transferRows.Err(); err != nil {
+		return BackupData{}, err
+	}
+
+	return data, nil
+}
+
+// ImportBackup creates a new trip from exported data, remapping every
+// identifier. Nothing in the source trip is touched.
+func (s *Store) ImportBackup(data BackupData) (Trip, error) {
+	name := strings.TrimSpace(data.Trip.Name)
+	currency := strings.ToUpper(strings.TrimSpace(data.Trip.Currency))
+	if name == "" || currency == "" {
+		return Trip{}, errors.New("error.invalid_backup")
+	}
+	if err := validDateRange(data.Trip.StartDate, data.Trip.EndDate); err != nil {
+		return Trip{}, errors.New("error.invalid_backup")
+	}
+	token, err := randomToken()
+	if err != nil {
+		return Trip{}, err
+	}
+	readToken, err := randomToken()
+	if err != nil {
+		return Trip{}, err
+	}
+
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return Trip{}, err
+	}
+	result, err := tx.Exec(
+		`INSERT INTO trips(token, read_token, name, start_date, end_date, currency, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		token, readToken, name, data.Trip.StartDate, data.Trip.EndDate, currency, nowUnix(),
+	)
+	if err != nil {
+		tx.Rollback()
+		return Trip{}, err
+	}
+	tripID, err := result.LastInsertId()
+	if err != nil {
+		tx.Rollback()
+		return Trip{}, err
+	}
+	trip := Trip{
+		ID: tripID, Token: token, ReadToken: readToken, Name: name,
+		StartDate: data.Trip.StartDate, EndDate: data.Trip.EndDate, Currency: currency,
+	}
+
+	familyIDs := make(map[int64]int64, len(data.Families))
+	for _, family := range data.Families {
+		familyName := strings.TrimSpace(family.Name)
+		if familyName == "" || (family.PaymentMode != "together" && family.PaymentMode != "separate") {
+			return rollbackBackup(tx)
+		}
+		memberCount := family.MemberCount
+		if memberCount < 0 {
+			memberCount = 0
+		}
+		inserted, err := tx.Exec(
+			`INSERT INTO families(trip_id, name, payment_mode, member_count, arrival_date, departure_date, deleted_at, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			tripID, familyName, family.PaymentMode, memberCount,
+			family.ArrivalDate, family.DepartureDate, family.DeletedAt, nowUnix(),
+		)
+		if err != nil {
+			tx.Rollback()
+			return Trip{}, err
+		}
+		id, err := inserted.LastInsertId()
+		if err != nil {
+			tx.Rollback()
+			return Trip{}, err
+		}
+		familyIDs[family.ID] = id
+	}
+
+	personIDs := make(map[int64]int64, len(data.People))
+	for _, person := range data.People {
+		familyID, ok := familyIDs[person.FamilyID]
+		if !ok {
+			return rollbackBackup(tx)
+		}
+		personName := strings.TrimSpace(person.Name)
+		if personName == "" {
+			return rollbackBackup(tx)
+		}
+		weight := person.DefaultWeightMicro
+		if weight <= 0 {
+			weight = 1000000
+		}
+		inserted, err := tx.Exec(
+			`INSERT INTO people(trip_id, family_id, name, is_household_payer, default_weight_micro,
+			                    arrival_date, departure_date, deleted_at, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			tripID, familyID, personName, boolToInt(person.IsHouseholdPayer), weight,
+			person.ArrivalDate, person.DepartureDate, person.DeletedAt, nowUnix(),
+		)
+		if err != nil {
+			tx.Rollback()
+			return Trip{}, err
+		}
+		id, err := inserted.LastInsertId()
+		if err != nil {
+			tx.Rollback()
+			return Trip{}, err
+		}
+		personIDs[person.ID] = id
+	}
+
+	for _, family := range data.Families {
+		if family.DefaultPayerID == 0 {
+			continue
+		}
+		payerID, ok := personIDs[family.DefaultPayerID]
+		if !ok {
+			return rollbackBackup(tx)
+		}
+		if _, err := tx.Exec(
+			`UPDATE families SET default_payer_id = ? WHERE id = ?`,
+			payerID, familyIDs[family.ID],
+		); err != nil {
+			tx.Rollback()
+			return Trip{}, err
+		}
+	}
+
+	eventIDs := make(map[int64]int64, len(data.Events))
+	for _, event := range data.Events {
+		eventName := strings.TrimSpace(event.Name)
+		if eventName == "" || (event.Type != "meal" && event.Type != "activity") {
+			return rollbackBackup(tx)
+		}
+		inserted, err := tx.Exec(
+			`INSERT INTO events(trip_id, name, event_date, event_type, series_id, deleted_at, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			tripID, eventName, event.Date, event.Type, event.SeriesID, event.DeletedAt, nowUnix(),
+		)
+		if err != nil {
+			tx.Rollback()
+			return Trip{}, err
+		}
+		id, err := inserted.LastInsertId()
+		if err != nil {
+			tx.Rollback()
+			return Trip{}, err
+		}
+		eventIDs[event.ID] = id
+	}
+
+	for _, participation := range data.Participations {
+		eventID, ok := eventIDs[participation.EventID]
+		if !ok {
+			return rollbackBackup(tx)
+		}
+		familyID, ok := familyIDs[participation.FamilyID]
+		if !ok || participation.WeightMicro <= 0 {
+			return rollbackBackup(tx)
+		}
+		var personID any
+		if participation.PersonID != 0 {
+			mapped, ok := personIDs[participation.PersonID]
+			if !ok {
+				return rollbackBackup(tx)
+			}
+			personID = mapped
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO participations(trip_id, event_id, family_id, person_id, weight_micro, deleted_at, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			tripID, eventID, familyID, personID, participation.WeightMicro, participation.DeletedAt, nowUnix(),
+		); err != nil {
+			tx.Rollback()
+			return Trip{}, err
+		}
+	}
+
+	for _, value := range data.AttendanceDefaults {
+		familyID, ok := familyIDs[value.FamilyID]
+		if !ok {
+			return rollbackBackup(tx)
+		}
+		var personID int64
+		if value.PersonID != 0 {
+			mapped, ok := personIDs[value.PersonID]
+			if !ok {
+				return rollbackBackup(tx)
+			}
+			personID = mapped
+		}
+		if _, err := tx.Exec(
+			`INSERT OR REPLACE INTO attendance_defaults(trip_id, family_id, person_id, event_date, selected, weight_micro)
+			 VALUES (?, ?, ?, ?, ?, ?)`,
+			tripID, familyID, personID, value.Date, boolToInt(value.Selected), value.WeightMicro,
+		); err != nil {
+			tx.Rollback()
+			return Trip{}, err
+		}
+	}
+
+	billIDs := make(map[int64]int64, len(data.Bills))
+	for _, bill := range data.Bills {
+		payerID, ok := personIDs[bill.PayerPersonID]
+		if !ok {
+			return rollbackBackup(tx)
+		}
+		description := strings.TrimSpace(bill.Description)
+		if description == "" || (bill.AmountMode != "total" && bill.AmountMode != "per_part") {
+			return rollbackBackup(tx)
+		}
+		inserted, err := tx.Exec(
+			`INSERT INTO bills(trip_id, description, bill_date, payer_person_id,
+			                   amount_mode, unit_amount_cents, amount_cents, note, deleted_at, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			tripID, description, bill.BillDate, payerID, bill.AmountMode,
+			bill.UnitAmountCents, bill.AmountCents, bill.Note, bill.DeletedAt, nowUnix(),
+		)
+		if err != nil {
+			tx.Rollback()
+			return Trip{}, err
+		}
+		id, err := inserted.LastInsertId()
+		if err != nil {
+			tx.Rollback()
+			return Trip{}, err
+		}
+		billIDs[bill.ID] = id
+	}
+
+	for _, link := range data.BillEvents {
+		billID, ok := billIDs[link.BillID]
+		if !ok {
+			return rollbackBackup(tx)
+		}
+		eventID, ok := eventIDs[link.EventID]
+		if !ok {
+			return rollbackBackup(tx)
+		}
+		if _, err := tx.Exec(
+			`INSERT OR IGNORE INTO bill_events(bill_id, event_id) VALUES (?, ?)`,
+			billID, eventID,
+		); err != nil {
+			tx.Rollback()
+			return Trip{}, err
+		}
+	}
+
+	for _, transfer := range data.Transfers {
+		fromID, ok := personIDs[transfer.FromPersonID]
+		if !ok {
+			return rollbackBackup(tx)
+		}
+		toID, ok := personIDs[transfer.ToPersonID]
+		if !ok {
+			return rollbackBackup(tx)
+		}
+		createdAt := transfer.CreatedAt
+		if createdAt == 0 {
+			createdAt = nowUnix()
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO transfers(trip_id, from_person_id, to_person_id, amount_cents, note, deleted_at, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			tripID, fromID, toID, transfer.AmountCents, transfer.Note, transfer.DeletedAt, createdAt,
+		); err != nil {
+			tx.Rollback()
+			return Trip{}, err
+		}
+	}
+
+	if err := s.auditTx(tx, tripID, "create", "trip", tripID, nil, trip); err != nil {
+		tx.Rollback()
+		return Trip{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Trip{}, err
+	}
+	return trip, nil
+}
+
+func rollbackBackup(tx *sql.Tx) (Trip, error) {
+	tx.Rollback()
+	return Trip{}, errors.New("error.invalid_backup")
 }

@@ -10,7 +10,7 @@
     {{.Trip.EndDate}}</p>
     <h1>{{.Trip.Name}}</h1>
   </div>
-  <a class="button secondary" href="/{{.Language}}/t/{{.Trip.Token}}/settings">{{t .Language "dashboard.settings"}}</a>
+  {{if not .ReadOnly}}<a class="button secondary" href="/{{.Language}}/t/{{.Trip.Token}}/settings">{{t .Language "dashboard.settings"}}</a>{{end}}
 </div>
 
 <section class="grid-two">

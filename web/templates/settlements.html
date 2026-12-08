@@ -15,6 +15,7 @@
     {{range .Settlements}}
     <li>
       <span><strong>{{.From.Name}}</strong> {{t $.Language "settlement.pays"}} <strong>{{.To.Name}}</strong> {{money $.Language $.Trip.Currency .Cents}}</span>
+      {{if not $.ReadOnly}}
       <form method="post" action="/{{$.Language}}/t/{{$.Trip.Token}}/settlements">
         <input type="hidden" name="csrf" value="{{$.CSRF}}">
         <input type="hidden" name="from_person_id" value="{{.From.ID}}">
@@ -23,6 +24,7 @@
         <input type="hidden" name="note" value="{{t $.Language "settlement.completed_suggestion"}}">
         <button type="submit">{{t $.Language "settlement.mark_done"}}</button>
       </form>
+      {{end}}
     </li>
     {{end}}
   </ul>
@@ -31,6 +33,7 @@
   {{end}}
 </section>
 
+{{if not .ReadOnly}}
 <section class="card">
   <h2>{{t .Language "settlement.custom_title"}}</h2>
   <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/settlements" class="form-grid">
@@ -48,6 +51,7 @@
     <button type="submit">{{t .Language "settlement.record_transfer"}}</button>
   </form>
 </section>
+{{end}}
 
 <section class="card">
   <h2>{{t .Language "settlement.history"}}</h2>
@@ -56,10 +60,12 @@
     {{range .Transfers}}
     <li>
       <span><strong>{{.From.Name}}</strong> {{t $.Language "settlement.pays"}} <strong>{{.To.Name}}</strong> {{money $.Language $.Trip.Currency .Transfer.AmountCents}}{{if .Transfer.Note}} — {{.Transfer.Note}}{{end}}</span>
+      {{if not $.ReadOnly}}
       <form method="post" action="/{{$.Language}}/t/{{$.Trip.Token}}/settlements/{{.Transfer.ID}}/delete" onsubmit="return confirm('{{t $.Language "settlement.undo_confirm"}}')">
         <input type="hidden" name="csrf" value="{{$.CSRF}}">
         <button class="link danger" type="submit">{{t $.Language "settlement.undo"}}</button>
       </form>
+      {{end}}
     </li>
     {{end}}
   </ul>

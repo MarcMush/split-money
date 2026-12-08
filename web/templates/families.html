@@ -5,7 +5,7 @@
 {{define "families_content"}}
 <div class="page-heading">
   <h1>{{t .Language "families.title"}}</h1>
-  <a class="button" href="/{{.Language}}/t/{{.Trip.Token}}/families/new">{{t .Language "families.add"}}</a>
+  {{if not .ReadOnly}}<a class="button" href="/{{.Language}}/t/{{.Trip.Token}}/families/new">{{t .Language "families.add"}}</a>{{end}}
 </div>
 
 {{if .FamilyCards}}
@@ -19,7 +19,7 @@
           {{.MemberCount}} {{if eq .MemberCount 1}}{{t $.Language "families.member_singular"}}{{else}}{{t $.Language "families.member_plural"}}{{end}}{{if .MemberNames}} ({{.MemberNames}}){{end}}
         </small>
       </div>
-      <a class="button" href="/{{$.Language}}/t/{{$.Trip.Token}}/families/{{.Family.ID}}/edit">{{t $.Language "common.edit"}}</a>
+      {{if not $.ReadOnly}}<a class="button" href="/{{$.Language}}/t/{{$.Trip.Token}}/families/{{.Family.ID}}/edit">{{t $.Language "common.edit"}}</a>{{end}}
     </li>
   {{end}}
   </ul>

@@ -5,6 +5,7 @@
 {{define "audit_content"}}
 <div class="page-heading">
   <h1>{{t .Language "audit.title"}}</h1>
+  {{if not .ReadOnly}}<a href="/{{.Language}}/t/{{.Trip.Token}}/audit/export">{{t .Language "audit.download"}}</a>{{end}}
 </div>
 <section class="card">
   {{if .AuditRecords}}

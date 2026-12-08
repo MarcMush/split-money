@@ -5,7 +5,7 @@
 {{define "bills_content"}}
 <div class="page-heading">
   <h1>{{t .Language "bills.title"}}</h1>
-  <a class="button" href="/{{.Language}}/t/{{.Trip.Token}}/bills/new">{{t .Language "bills.add"}}</a>
+  {{if not .ReadOnly}}<a class="button" href="/{{.Language}}/t/{{.Trip.Token}}/bills/new">{{t .Language "bills.add"}}</a>{{end}}
 </div>
 
 <section class="card">
@@ -24,10 +24,12 @@
           {{if eq .AmountMode "per_part"}}<small>({{money $.Language $.Trip.Currency .UnitAmountCents}} / {{t $.Language "participation.part"}})</small>{{end}}
         </td>
         <td>
+          {{if not $.ReadOnly}}
           <form method="post" action="/{{$.Language}}/t/{{$.Trip.Token}}/bills/{{.ID}}/delete" onsubmit="return confirm('{{t $.Language "confirm.delete_bill"}}')">
             <input type="hidden" name="csrf" value="{{$.CSRF}}">
             <button class="link danger" type="submit">{{t $.Language "common.delete"}}</button>
           </form>
+          {{end}}
         </td>
       </tr>
     {{end}}

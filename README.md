@@ -13,7 +13,9 @@ This was completely vibe-coded, use at your own risk.
 - Decimal participation weights for days, meals, and activities
 - Bills linked to one or more events
 - Exact-cent bill allocation and suggested settlements
-- Append-only audit history, soft delete, and restore
+- Append-only audit history, soft delete, and restore, plus an editable CSV audit log that can rebuild a trip
+- Read-only trip links for guests
+- CSV backup download and restore
 - SQLite storage and a Docker deployment
 - English and French interface with a persistent language selector
 

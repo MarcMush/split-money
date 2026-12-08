@@ -26,4 +26,24 @@
     <button type="submit">{{t .Language "common.save"}}</button>
   </form>
 </section>
+
+<section class="card narrow">
+  <h2>{{t .Language "share.title"}}</h2>
+  <p>{{t .Language "share.edit_hint"}}</p>
+  <input readonly value="{{.EditURL}}" onclick="this.select()">
+  <p>{{t .Language "share.readonly_hint"}}</p>
+  <input readonly value="{{.ReadOnlyURL}}" onclick="this.select()">
+</section>
+
+<section class="card narrow">
+  <h2>{{t .Language "backup.title"}}</h2>
+  <p>{{t .Language "backup.hint"}}</p>
+  <a class="button" href="/{{.Language}}/t/{{.Trip.Token}}/backup">{{t .Language "backup.download"}}</a>
+</section>
+
+<section class="card narrow">
+  <h2>{{t .Language "audit.export_title"}}</h2>
+  <p>{{t .Language "audit.export_hint"}}</p>
+  <a class="button" href="/{{.Language}}/t/{{.Trip.Token}}/audit/export">{{t .Language "audit.download"}}</a>
+</section>
 {{end}}
