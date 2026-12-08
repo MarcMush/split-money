@@ -104,6 +104,55 @@ func TestReadOnlyLink(t *testing.T) {
 	}
 }
 
+func TestShareLinksUseForwardedHost(t *testing.T) {
+	env := newHTTPEnv(t)
+	a := seedFixture(t, env.store, "A")
+
+	request, err := http.NewRequest(http.MethodGet, env.server.URL+a.path("/settings"), nil)
+	if err != nil {
+		t.Fatalf("settings request: %v", err)
+	}
+	request.Header.Set("X-Forwarded-Host", "trips.example.com")
+	request.Header.Set("X-Forwarded-Proto", "https")
+	response, err := env.client.Do(request)
+	if err != nil {
+		t.Fatalf("settings: %v", err)
+	}
+	defer response.Body.Close()
+	page := new(bytes.Buffer)
+	if _, err := page.ReadFrom(response.Body); err != nil {
+		t.Fatalf("read settings: %v", err)
+	}
+	body := page.String()
+	for _, want := range []string{
+		"https://trips.example.com/en/t/" + a.trip.Token,
+		"https://trips.example.com/en/t/" + a.trip.ReadToken,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("settings page does not contain %q", want)
+		}
+	}
+}
+
+func TestShareLinksUsePublicURL(t *testing.T) {
+	t.Setenv("PUBLIC_URL", "https://trips.example.com/")
+	env := newHTTPEnv(t)
+	a := seedFixture(t, env.store, "A")
+
+	status, body := env.get(t, a.path("/settings"))
+	if status != http.StatusOK {
+		t.Fatalf("settings: status = %d", status)
+	}
+	for _, want := range []string{
+		"https://trips.example.com/en/t/" + a.trip.Token,
+		"https://trips.example.com/en/t/" + a.trip.ReadToken,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("settings page does not contain %q", want)
+		}
+	}
+}
+
 func TestBackupExportAndImport(t *testing.T) {
 	env := newHTTPEnv(t)
 	a := seedFixture(t, env.store, "A")

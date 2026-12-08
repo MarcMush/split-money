@@ -3,7 +3,7 @@
 {{end}}
 
 {{define "home_content"}}
-<section class="narrow">
+<section class="card narrow">
   <h1>{{t .Language "home.title"}}</h1>
   <p>{{t .Language "home.description"}}</p>
   {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
@@ -29,7 +29,7 @@
   </form>
 </section>
 
-<section class="narrow">
+<section class="card narrow">
   <h2>{{t .Language "backup.restore_title"}}</h2>
   <p>{{t .Language "backup.restore_hint"}}</p>
   <form method="post" action="/{{.Language}}/trips/import" enctype="multipart/form-data" class="form-grid">
@@ -42,7 +42,7 @@
   </form>
 </section>
 
-<section class="narrow">
+<section class="card narrow">
   <h2>{{t .Language "audit.import_title"}}</h2>
   <p>{{t .Language "audit.import_hint"}}</p>
   <form method="post" action="/{{.Language}}/trips/import-audit" enctype="multipart/form-data" class="form-grid">

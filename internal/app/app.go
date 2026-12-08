@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ import (
 type App struct {
 	store     *store.Store
 	templates *template.Template
+	baseURL   string
 }
 
 type pageData struct {
@@ -172,7 +174,7 @@ func New(store *store.Store) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &App{store: store, templates: templates}, nil
+	return &App{store: store, templates: templates, baseURL: strings.TrimRight(os.Getenv("PUBLIC_URL"), "/")}, nil
 }
 
 func formatCurrency(language, currency string, cents int64) string {
@@ -469,12 +471,19 @@ func (a *App) isReadOnly(r *http.Request) bool {
 	return err == nil && readOnly
 }
 
-func absoluteURL(r *http.Request, path string) string {
+func (a *App) absoluteURL(r *http.Request, path string) string {
+	if a.baseURL != "" {
+		return a.baseURL + path
+	}
 	scheme := "http"
 	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		scheme = "https"
 	}
-	return scheme + "://" + r.Host + path
+	host := r.Host
+	if forwarded := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0]); forwarded != "" {
+		host = forwarded
+	}
+	return scheme + "://" + host + path
 }
 
 func fileSlug(name string) string {
@@ -555,8 +564,8 @@ func (a *App) tripSettingsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	a.render(w, r, "trip_settings.html", pageData{
 		Trip:        trip,
-		EditURL:     absoluteURL(r, localizedURL(r, "/t/"+trip.Token)),
-		ReadOnlyURL: absoluteURL(r, localizedURL(r, "/t/"+trip.ReadToken)),
+		EditURL:     a.absoluteURL(r, localizedURL(r, "/t/"+trip.Token)),
+		ReadOnlyURL: a.absoluteURL(r, localizedURL(r, "/t/"+trip.ReadToken)),
 	})
 }
 

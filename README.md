@@ -74,6 +74,7 @@ The default database is `data/split-money.db` and the server listens on port
 
 - `DB_PATH`: SQLite database path
 - `PORT`: HTTP port
+- `PUBLIC_URL`: public origin used in share links, for example `https://split.example.com` (optional; set it when a reverse proxy hides the original host)
 
 Anyone who has a trip link can edit that trip. For private deployments, protect the
 service with your reverse proxy or network controls.
