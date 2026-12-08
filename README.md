@@ -34,7 +34,8 @@ To add another language:
 ## Run with Docker Compose
 
 `ghcr.io/marcmush/split-money` is published by CI: `latest` follows `v*` tags,
-`edge` follows `master`.
+`edge` follows `master`. Pushing a `v*` tag also creates a GitHub release with
+generated notes, which is where the About page's update link points.
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/MarcMush/split-money/master/docker-compose.yaml
