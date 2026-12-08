@@ -1,0 +1,22 @@
+{{define "about.html"}}
+{{template "layout" .}}
+{{end}}
+
+{{define "about_content"}}
+<section class="card narrow">
+  <h1>{{t .Language "about.title"}}</h1>
+  <p>{{t .Language "about.description"}}</p>
+  <dl class="about-meta">
+    <dt>{{t .Language "about.version"}}</dt>
+    <dd>{{if .Version}}{{.Version}}{{else}}{{t .Language "about.unknown"}}{{end}}</dd>
+    <dt>{{t .Language "about.commit"}}</dt>
+    <dd>{{if .Commit}}{{if .CommitURL}}<a href="{{.CommitURL}}"><code>{{.Commit}}</code></a>{{else}}<code>{{.Commit}}</code>{{end}}{{else}}{{t .Language "about.unknown"}}{{end}}</dd>
+  </dl>
+  <p>{{t .Language "about.check_hint"}}</p>
+  <p>
+    <a href="{{.SourceURL}}">{{t .Language "about.source"}}</a>
+    &middot;
+    <a href="{{.LatestURL}}">{{t .Language "about.latest"}}</a>
+  </p>
+</section>
+{{end}}

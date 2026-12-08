@@ -437,7 +437,7 @@ type httpEnv struct {
 	csrf   string
 }
 
-func newHTTPEnv(t *testing.T) *httpEnv {
+func newHTTPEnv(t *testing.T, builds ...Build) *httpEnv {
 	t.Helper()
 
 	database, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
@@ -446,7 +446,11 @@ func newHTTPEnv(t *testing.T) *httpEnv {
 	}
 	t.Cleanup(func() { database.Close() })
 
-	application, err := New(database)
+	build := Build{}
+	if len(builds) > 0 {
+		build = builds[0]
+	}
+	application, err := New(database, build)
 	if err != nil {
 		t.Fatalf("new app: %v", err)
 	}

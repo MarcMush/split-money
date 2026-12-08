@@ -23,10 +23,23 @@ import (
 	"github.com/MarcMush/split-money/web"
 )
 
+// Build carries the version information stamped into the binary at build time.
+type Build struct {
+	Version string
+	Commit  string
+}
+
+const (
+	sourceURL   = "https://github.com/MarcMush/split-money"
+	commitsURL  = sourceURL + "/commits/master"
+	releasesURL = sourceURL + "/releases/latest"
+)
+
 type App struct {
 	store     *store.Store
 	templates *template.Template
 	baseURL   string
+	build     Build
 }
 
 type pageData struct {
@@ -62,6 +75,11 @@ type pageData struct {
 	ReadOnly         bool
 	EditURL          string
 	ReadOnlyURL      string
+	Version          string
+	Commit           string
+	CommitURL        string
+	SourceURL        string
+	LatestURL        string
 }
 
 type balanceView struct {
@@ -134,7 +152,7 @@ type transferView struct {
 	To       store.Person
 }
 
-func New(store *store.Store) (*App, error) {
+func New(store *store.Store, builds ...Build) (*App, error) {
 	funcMap := template.FuncMap{
 		"t":   i18n.T,
 		"add": func(a, b int) int { return a + b },
@@ -174,7 +192,15 @@ func New(store *store.Store) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &App{store: store, templates: templates, baseURL: strings.TrimRight(os.Getenv("PUBLIC_URL"), "/")}, nil
+	application := &App{
+		store:     store,
+		templates: templates,
+		baseURL:   strings.TrimRight(os.Getenv("PUBLIC_URL"), "/"),
+	}
+	if len(builds) > 0 {
+		application.build = builds[0]
+	}
+	return application, nil
 }
 
 func formatCurrency(language, currency string, cents int64) string {
@@ -230,6 +256,7 @@ func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", a.root)
 	mux.HandleFunc("GET /{lang}", a.home)
+	mux.HandleFunc("GET /{lang}/about", a.aboutPage)
 	mux.HandleFunc("POST /{lang}/trips", a.createTrip)
 	mux.HandleFunc("POST /{lang}/trips/import", a.importBackup)
 	mux.HandleFunc("POST /{lang}/trips/import-audit", a.importAudit)
@@ -267,8 +294,6 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /{lang}/t/{token}/backup", a.exportBackup)
 	mux.HandleFunc("GET /{lang}/t/{token}/audit/export", a.exportAudit)
 	mux.HandleFunc("POST /{lang}/t/{token}/restore/{type}/{id}", a.restoreEntity)
-
-	mux.HandleFunc("GET /t/{token}", a.legacyTripRedirect)
 
 	// web.Files always contains the embedded static directory.
 	staticFiles, _ := fs.Sub(web.Files, "static")
@@ -404,9 +429,42 @@ func (a *App) home(w http.ResponseWriter, r *http.Request) {
 	a.render(w, r, "home.html", pageData{})
 }
 
+func (a *App) aboutPage(w http.ResponseWriter, r *http.Request) {
+	if language := r.PathValue("lang"); !i18n.Supported(language) {
+		a.notFound(w, r)
+		return
+	}
+	data := pageData{
+		Version:   a.build.Version,
+		Commit:    strings.TrimSpace(a.build.Commit),
+		SourceURL: sourceURL,
+		LatestURL: releasesURL,
+	}
+	if data.Version == "edge" {
+		data.LatestURL = commitsURL
+	}
+	if data.Commit != "" {
+		data.CommitURL = sourceURL + "/commit/" + data.Commit
+	}
+	a.render(w, r, "about.html", data)
+}
+
 func (a *App) root(w http.ResponseWriter, r *http.Request) {
 	language := i18n.FromRequest(r)
+	// Old links without a language prefix still work.
+	if token, ok := legacyToken(r.URL.Path); ok {
+		http.Redirect(w, r, "/"+language+"/t/"+token, http.StatusPermanentRedirect)
+		return
+	}
 	http.Redirect(w, r, "/"+language, http.StatusTemporaryRedirect)
+}
+
+func legacyToken(path string) (string, bool) {
+	rest, ok := strings.CutPrefix(path, "/t/")
+	if !ok || rest == "" || strings.Contains(rest, "/") {
+		return "", false
+	}
+	return rest, true
 }
 
 func (a *App) createTrip(w http.ResponseWriter, r *http.Request) {
@@ -509,11 +567,6 @@ func backupFilename(name string) string {
 
 func auditFilename(name string) string {
 	return "split-money-" + fileSlug(name) + "-audit.csv"
-}
-
-func (a *App) legacyTripRedirect(w http.ResponseWriter, r *http.Request) {
-	language := i18n.FromRequest(r)
-	http.Redirect(w, r, "/"+language+"/t/"+r.PathValue("token"), http.StatusPermanentRedirect)
 }
 
 func (a *App) dashboard(w http.ResponseWriter, r *http.Request) {

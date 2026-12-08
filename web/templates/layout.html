@@ -32,6 +32,8 @@
   <main>
     {{if eq .Page "home_content"}}
       {{template "home_content" .}}
+    {{else if eq .Page "about_content"}}
+      {{template "about_content" .}}
     {{else if eq .Page "trip_settings_content"}}
       {{template "trip_settings_content" .}}
     {{else if eq .Page "dashboard_content"}}
@@ -64,6 +66,9 @@
       {{template "recovery_content" .}}
     {{end}}
   </main>
+  <footer class="site-footer">
+    <a href="/{{.Language}}/about">{{t .Language "ui.about"}}</a>
+  </footer>
 </body>
 </html>
 {{end}}

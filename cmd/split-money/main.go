@@ -11,6 +11,12 @@ import (
 	"github.com/MarcMush/split-money/internal/store"
 )
 
+// version and commit are stamped into the binary at build time (see Dockerfile).
+var (
+	version = "dev"
+	commit  = ""
+)
+
 func main() {
 	dbPath := env("DB_PATH", "data/split-money.db")
 	address := ":" + env("PORT", "8080")
@@ -25,7 +31,7 @@ func main() {
 	}
 	defer database.Close()
 
-	application, err := app.New(database)
+	application, err := app.New(database, app.Build{Version: version, Commit: commit})
 	if err != nil {
 		log.Fatalf("initialize application: %v", err)
 	}
