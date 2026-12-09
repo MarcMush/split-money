@@ -17,7 +17,7 @@
     {{range .Bills}}
       <tr id="bill-{{.ID}}">
         <td>{{.BillDate}}</td>
-        <td>{{.Description}}</td>
+        <td><a href="/{{$.Language}}/t/{{$.Trip.Token}}/bills/{{.ID}}">{{.Description}}</a></td>
         <td>{{index $.PayerNames .PayerPersonID}}</td>
         <td>
           {{money $.Language $.Trip.Currency .AmountCents}}

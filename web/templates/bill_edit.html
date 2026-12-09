@@ -1,0 +1,79 @@
+{{define "bill_edit.html"}}
+{{template "layout" .}}
+{{end}}
+
+{{define "bill_edit_content"}}
+<div class="page-heading">
+  <div>
+    <p class="eyebrow">{{.Bill.BillDate}}</p>
+    <h1>{{.Bill.Description}}</h1>
+  </div>
+  <a href="/{{.Language}}/t/{{.Trip.Token}}/bills">{{t .Language "common.cancel"}}</a>
+</div>
+
+{{if .ReadOnly}}
+<section class="card">
+  <h2>{{t .Language "bills.detail"}}</h2>
+  <dl class="bill-detail">
+    <dt>{{t .Language "bills.payer"}}</dt>
+    <dd>{{index .PayerNames .Bill.PayerPersonID}}</dd>
+    <dt>{{t .Language "bills.amount"}}</dt>
+    <dd>
+      {{money .Language .Trip.Currency .Bill.AmountCents}}
+      {{if eq .Bill.AmountMode "per_part"}}<small>({{money .Language .Trip.Currency .Bill.UnitAmountCents}} / {{t .Language "participation.part"}})</small>{{end}}
+    </dd>
+    {{if .Bill.Note}}
+    <dt>{{t .Language "bills.note"}}</dt>
+    <dd>{{.Bill.Note}}</dd>
+    {{end}}
+    <dt>{{t .Language "bills.linked_events"}}</dt>
+    <dd>
+      {{if .BillEventNames}}
+      <ul class="compact-summary">{{range .BillEventNames}}<li>{{.}}</li>{{end}}</ul>
+      {{else}}-{{end}}
+    </dd>
+  </dl>
+</section>
+{{else}}
+<section class="card">
+  <h2>{{t .Language "bills.detail"}}</h2>
+  <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/bills/{{.Bill.ID}}/update" class="form-grid">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>{{t .Language "bills.description"}}
+      <input name="description" value="{{.Bill.Description}}" required placeholder="{{t .Language "bills.placeholder"}}">
+    </label>
+    <label>{{t .Language "bills.amount_mode"}}
+      <select name="amount_mode">
+        <option value="total"{{if eq .Bill.AmountMode "total"}} selected{{end}}>{{t .Language "bills.total_amount"}}</option>
+        <option value="per_part"{{if eq .Bill.AmountMode "per_part"}} selected{{end}}>{{t .Language "bills.price_per_part"}}</option>
+      </select>
+    </label>
+    <label>{{t .Language "bills.amount"}} ({{.Trip.Currency}})
+      <input name="amount" inputmode="decimal" required value="{{if eq .Bill.AmountMode "per_part"}}{{decimal .Bill.UnitAmountCents}}{{else}}{{decimal .Bill.AmountCents}}{{end}}" placeholder="{{t .Language "bills.amount_placeholder"}}">
+      {{if eq .Bill.AmountMode "per_part"}}<small>{{t .Language "bills.total_amount"}}: {{money .Language .Trip.Currency .Bill.AmountCents}}</small>{{end}}
+    </label>
+    <label>{{t .Language "bills.date"}}
+      <input name="bill_date" type="date" value="{{.Bill.BillDate}}" required>
+    </label>
+    <label>{{t .Language "bills.payer"}}
+      <select name="payer_person_id" required>
+        {{range .People}}<option value="{{.ID}}"{{if eq .ID $.Bill.PayerPersonID}} selected{{end}}>{{.Name}}</option>{{end}}
+      </select>
+    </label>
+    <label>{{t .Language "bills.note"}}
+      <textarea name="note" rows="3">{{.Bill.Note}}</textarea>
+    </label>
+    <fieldset>
+      <legend>{{t .Language "bills.linked_events"}}</legend>
+      {{template "event_picker" .}}
+    </fieldset>
+    <button type="submit">{{t .Language "common.save"}}</button>
+  </form>
+</section>
+
+<form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/bills/{{.Bill.ID}}/delete" onsubmit="return confirm('{{t .Language "confirm.delete_bill"}}')">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <button class="link danger" type="submit">{{t .Language "common.delete"}}</button>
+</form>
+{{end}}
+{{end}}

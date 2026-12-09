@@ -156,6 +156,7 @@
   "bills.expand_events": "Expand or collapse event dates",
   "bills.require_setup": "Add at least one person and one event before creating a bill.",
   "bills.list": "Bill list",
+  "bills.detail": "Bill details",
   "events.title": "Days, meals & activities",
   "events.add": "Add event",
   "events.name": "Event name",

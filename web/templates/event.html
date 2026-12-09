@@ -30,7 +30,7 @@
     <tbody>
       {{range .EventBills}}
       <tr>
-        <td><a href="/{{$.Language}}/t/{{$.Trip.Token}}/bills#bill-{{.Bill.ID}}">{{.Bill.Description}}</a></td>
+        <td><a href="/{{$.Language}}/t/{{$.Trip.Token}}/bills/{{.Bill.ID}}">{{.Bill.Description}}</a></td>
         <td class="event-summary-amount">{{money $.Language $.Trip.Currency .AmountCents}}</td>
       </tr>
       {{end}}

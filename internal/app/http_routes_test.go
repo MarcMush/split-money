@@ -389,6 +389,18 @@ var mutationRoutes = []mutationRoute{
 		},
 	},
 	{
+		name: "bill-update",
+		path: func(f fixture) string {
+			return f.path(fmt.Sprintf("/bills/%d/update", f.bill.ID))
+		},
+		form: func(f fixture) url.Values {
+			return billForm(f.person().ID, f.event.ID)
+		},
+		foreign: func(a, b fixture) (string, url.Values) {
+			return a.path(fmt.Sprintf("/bills/%d/update", b.bill.ID)), billForm(a.person().ID, a.event.ID)
+		},
+	},
+	{
 		name: "bill-delete",
 		path: func(f fixture) string {
 			return f.path(fmt.Sprintf("/bills/%d/delete", f.bill.ID))

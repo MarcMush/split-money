@@ -386,15 +386,18 @@ button.secondary {
 
 .site-footer a { color: inherit; }
 
-.about-meta {
+.about-meta,
+.bill-detail {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 0.25rem 0.75rem;
   margin: 0 0 0.65rem;
 }
 
-.about-meta dt { color: #64748b; }
-.about-meta dd { margin: 0; min-width: 0; }
+.about-meta dt,
+.bill-detail dt { color: #64748b; }
+.about-meta dd,
+.bill-detail dd { margin: 0; min-width: 0; }
 .about-meta code { word-break: break-all; }
 
 .update-status-current { color: #15803d; }

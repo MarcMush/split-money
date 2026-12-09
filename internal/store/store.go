@@ -1811,6 +1811,67 @@ func (s *Store) ListParticipationsForEvents(tripID int64, eventIDs []int64) ([]P
 	return participations, rows.Err()
 }
 
+// scanBill reads the columns that every bill query selects, in the same order.
+func scanBill(scanner rowScanner) (Bill, error) {
+	var bill Bill
+	err := scanner.Scan(
+		&bill.ID,
+		&bill.TripID,
+		&bill.Description,
+		&bill.BillDate,
+		&bill.PayerPersonID,
+		&bill.AmountMode,
+		&bill.UnitAmountCents,
+		&bill.AmountCents,
+		&bill.Note,
+		&bill.DeletedAt,
+	)
+	return bill, err
+}
+
+// validateBillFields checks the fields the add and edit bill forms share.
+// Callers trim the text fields first.
+func validateBillFields(description string, payerPersonID, amountCents int64, amountMode string, eventIDs []int64) error {
+	if description == "" {
+		return errors.New("error.bill_description_required")
+	}
+	if payerPersonID <= 0 {
+		return errors.New("error.payer_required")
+	}
+	if amountCents < 0 {
+		return errors.New("error.amount_must_be_positive")
+	}
+	if amountMode != "total" && amountMode != "per_part" {
+		return errors.New("error.bill_amount_mode_invalid")
+	}
+	if len(eventIDs) == 0 {
+		return errors.New("error.select_event")
+	}
+	return nil
+}
+
+// requireBillRefsTx checks that the payer and the events belong to the trip.
+func requireBillRefsTx(tx *sql.Tx, tripID, payerPersonID int64, eventIDs []int64) error {
+	if err := requireTripRecordTx(tx, "people", tripID, payerPersonID, errors.New("error.invalid_payer")); err != nil {
+		return err
+	}
+	for _, eventID := range eventIDs {
+		if err := requireTripRecordTx(tx, "events", tripID, eventID, errors.New("error.invalid_event")); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func insertBillEventsTx(tx *sql.Tx, billID int64, eventIDs []int64) error {
+	for _, eventID := range eventIDs {
+		if _, err := tx.Exec(`INSERT INTO bill_events(bill_id, event_id) VALUES (?, ?)`, billID, eventID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Store) CreateBill(
 	tripID int64,
 	description, billDate string,
@@ -1822,35 +1883,17 @@ func (s *Store) CreateBill(
 ) (Bill, error) {
 	description = strings.TrimSpace(description)
 	note = strings.TrimSpace(note)
-	if description == "" {
-		return Bill{}, errors.New("error.bill_description_required")
-	}
-	if payerPersonID <= 0 {
-		return Bill{}, errors.New("error.payer_required")
-	}
-	if amountCents < 0 {
-		return Bill{}, errors.New("error.amount_must_be_positive")
-	}
-	if amountMode != "total" && amountMode != "per_part" {
-		return Bill{}, errors.New("error.bill_amount_mode_invalid")
-	}
-	if len(eventIDs) == 0 {
-		return Bill{}, errors.New("error.select_event")
+	if err := validateBillFields(description, payerPersonID, amountCents, amountMode, eventIDs); err != nil {
+		return Bill{}, err
 	}
 
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return Bill{}, err
 	}
-	if err := requireTripRecordTx(tx, "people", tripID, payerPersonID, errors.New("error.invalid_payer")); err != nil {
+	if err := requireBillRefsTx(tx, tripID, payerPersonID, eventIDs); err != nil {
 		tx.Rollback()
 		return Bill{}, err
-	}
-	for _, eventID := range eventIDs {
-		if err := requireTripRecordTx(tx, "events", tripID, eventID, errors.New("error.invalid_event")); err != nil {
-			tx.Rollback()
-			return Bill{}, err
-		}
 	}
 	result, err := tx.Exec(
 		`INSERT INTO bills(
@@ -1869,11 +1912,9 @@ func (s *Store) CreateBill(
 		tx.Rollback()
 		return Bill{}, err
 	}
-	for _, eventID := range eventIDs {
-		if _, err := tx.Exec(`INSERT INTO bill_events(bill_id, event_id) VALUES (?, ?)`, id, eventID); err != nil {
-			tx.Rollback()
-			return Bill{}, err
-		}
+	if err := insertBillEventsTx(tx, id, eventIDs); err != nil {
+		tx.Rollback()
+		return Bill{}, err
 	}
 	bill := Bill{
 		ID:              id,
@@ -1896,6 +1937,111 @@ func (s *Store) CreateBill(
 	return bill, nil
 }
 
+// UpdateBill replaces the editable fields of a bill together with the events it
+// splits over. The caller supplies both amounts: per-part bills derive their
+// total from the current participations, so the store does not guess it.
+func (s *Store) UpdateBill(
+	tripID, billID int64,
+	description, billDate string,
+	payerPersonID, amountCents int64,
+	amountMode string,
+	unitAmountCents int64,
+	note string,
+	eventIDs []int64,
+) (Bill, error) {
+	description = strings.TrimSpace(description)
+	note = strings.TrimSpace(note)
+	if err := validateBillFields(description, payerPersonID, amountCents, amountMode, eventIDs); err != nil {
+		return Bill{}, err
+	}
+
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return Bill{}, err
+	}
+	before, err := billSnapshotTx(tx, tripID, billID)
+	if errors.Is(err, sql.ErrNoRows) {
+		tx.Rollback()
+		return Bill{}, errors.New("error.not_found")
+	}
+	if err != nil {
+		tx.Rollback()
+		return Bill{}, err
+	}
+	if err := requireBillRefsTx(tx, tripID, payerPersonID, eventIDs); err != nil {
+		tx.Rollback()
+		return Bill{}, err
+	}
+	if _, err := tx.Exec(
+		`UPDATE bills
+		 SET description = ?, bill_date = ?, payer_person_id = ?,
+		     amount_mode = ?, unit_amount_cents = ?, amount_cents = ?, note = ?
+		 WHERE id = ? AND trip_id = ?`,
+		description, billDate, payerPersonID,
+		amountMode, unitAmountCents, amountCents, note,
+		billID, tripID,
+	); err != nil {
+		tx.Rollback()
+		return Bill{}, err
+	}
+	if _, err := tx.Exec(`DELETE FROM bill_events WHERE bill_id = ?`, billID); err != nil {
+		tx.Rollback()
+		return Bill{}, err
+	}
+	if err := insertBillEventsTx(tx, billID, eventIDs); err != nil {
+		tx.Rollback()
+		return Bill{}, err
+	}
+	after := billAuditSnapshot{Bill: Bill{
+		ID:              billID,
+		TripID:          tripID,
+		Description:     description,
+		BillDate:        billDate,
+		PayerPersonID:   payerPersonID,
+		AmountMode:      amountMode,
+		UnitAmountCents: unitAmountCents,
+		AmountCents:     amountCents,
+		Note:            note,
+	}, EventIDs: eventIDs}
+	if err := s.auditTx(tx, tripID, "update", "bill", billID, before, after); err != nil {
+		tx.Rollback()
+		return Bill{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Bill{}, err
+	}
+	return after.Bill, nil
+}
+
+// billSnapshotTx reads a live bill and its event links inside the caller's
+// transaction. A deleted bill is not editable, so it counts as missing.
+func billSnapshotTx(tx *sql.Tx, tripID, billID int64) (billAuditSnapshot, error) {
+	row := tx.QueryRow(
+		`SELECT id, trip_id, description, bill_date, payer_person_id,
+		        amount_mode, unit_amount_cents, amount_cents, note, deleted_at
+		 FROM bills WHERE id = ? AND trip_id = ? AND deleted_at = 0`,
+		billID, tripID,
+	)
+	bill, err := scanBill(row)
+	if err != nil {
+		return billAuditSnapshot{}, err
+	}
+	snapshot := billAuditSnapshot{Bill: bill}
+	rows, err := tx.Query(`SELECT event_id FROM bill_events WHERE bill_id = ? ORDER BY event_id`, billID)
+	if err != nil {
+		return snapshot, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var eventID int64
+		if err := rows.Scan(&eventID); err != nil {
+			return snapshot, err
+		}
+		snapshot.EventIDs = append(snapshot.EventIDs, eventID)
+	}
+	return snapshot, rows.Err()
+}
+
 func (s *Store) ListBills(tripID int64) ([]Bill, error) {
 	rows, err := s.DB.Query(
 		`SELECT id, trip_id, description, bill_date, payer_person_id,
@@ -1909,19 +2055,8 @@ func (s *Store) ListBills(tripID int64) ([]Bill, error) {
 	defer rows.Close()
 	bills := make([]Bill, 0)
 	for rows.Next() {
-		var bill Bill
-		if err := rows.Scan(
-			&bill.ID,
-			&bill.TripID,
-			&bill.Description,
-			&bill.BillDate,
-			&bill.PayerPersonID,
-			&bill.AmountMode,
-			&bill.UnitAmountCents,
-			&bill.AmountCents,
-			&bill.Note,
-			&bill.DeletedAt,
-		); err != nil {
+		bill, err := scanBill(rows)
+		if err != nil {
 			return nil, err
 		}
 		bills = append(bills, bill)
@@ -1936,20 +2071,7 @@ func (s *Store) GetBill(tripID, billID int64) (Bill, error) {
 		 FROM bills WHERE trip_id = ? AND id = ?`,
 		tripID, billID,
 	)
-	var bill Bill
-	err := row.Scan(
-		&bill.ID,
-		&bill.TripID,
-		&bill.Description,
-		&bill.BillDate,
-		&bill.PayerPersonID,
-		&bill.AmountMode,
-		&bill.UnitAmountCents,
-		&bill.AmountCents,
-		&bill.Note,
-		&bill.DeletedAt,
-	)
-	return bill, err
+	return scanBill(row)
 }
 
 func (s *Store) ListBillEvents(tripID, billID int64) ([]int64, error) {
@@ -2133,13 +2255,7 @@ func (s *Store) entitySnapshot(tripID int64, entityType string, entityID int64) 
 			 FROM bills WHERE id = ? AND trip_id = ?`,
 			entityID, tripID,
 		)
-		var bill Bill
-		err := row.Scan(
-			&bill.ID, &bill.TripID, &bill.Description, &bill.BillDate,
-			&bill.PayerPersonID, &bill.AmountMode, &bill.UnitAmountCents,
-			&bill.AmountCents, &bill.Note, &bill.DeletedAt,
-		)
-		return bill, err
+		return scanBill(row)
 	case "transfer":
 		row := s.DB.QueryRow(
 			`SELECT id, trip_id, from_person_id, to_person_id, amount_cents, note, deleted_at, created_at

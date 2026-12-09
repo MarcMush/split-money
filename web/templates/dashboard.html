@@ -73,7 +73,7 @@
     </div>
     {{if .Bills}}
       <ul>
-      {{range .Bills}}<li><strong>{{.Description}}</strong> - {{money $.Language $.Trip.Currency .AmountCents}}{{if eq .AmountMode "per_part"}} <small>({{money $.Language $.Trip.Currency .UnitAmountCents}} / {{t $.Language "participation.part"}})</small>{{end}} <small>{{.BillDate}}</small></li>{{end}}
+      {{range .Bills}}<li><strong><a href="/{{$.Language}}/t/{{$.Trip.Token}}/bills/{{.ID}}">{{.Description}}</a></strong> - {{money $.Language $.Trip.Currency .AmountCents}}{{if eq .AmountMode "per_part"}} <small>({{money $.Language $.Trip.Currency .UnitAmountCents}} / {{t $.Language "participation.part"}})</small>{{end}} <small>{{.BillDate}}</small></li>{{end}}
       </ul>
     {{else}}
       <p>{{t .Language "bills.empty"}}</p>

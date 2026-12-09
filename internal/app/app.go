@@ -62,6 +62,9 @@ type pageData struct {
 	DayGroups        []dayEventGroup
 	AttendanceGroups []attendanceGroup
 	Bills            []store.Bill
+	Bill             store.Bill
+	CheckedEvents    map[int64]bool
+	BillEventNames   []string
 	AuditRecords     []store.AuditRecord
 	Deleted          []store.DeletedEntity
 	Event            store.Event
@@ -137,6 +140,18 @@ type eventSummary struct {
 type eventBillView struct {
 	Bill        store.Bill
 	AmountCents int64
+}
+
+// billInput holds the fields the add and edit bill forms share.
+type billInput struct {
+	Description     string
+	BillDate        string
+	PayerPersonID   int64
+	AmountCents     int64
+	AmountMode      string
+	UnitAmountCents int64
+	Note            string
+	EventIDs        []int64
 }
 
 type eventPicker struct {
@@ -294,6 +309,8 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /{lang}/t/{token}/bills", a.billsPage)
 	mux.HandleFunc("GET /{lang}/t/{token}/bills/new", a.billNewPage)
 	mux.HandleFunc("POST /{lang}/t/{token}/bills", a.createBill)
+	mux.HandleFunc("GET /{lang}/t/{token}/bills/{id}", a.billEditPage)
+	mux.HandleFunc("POST /{lang}/t/{token}/bills/{id}/update", a.updateBill)
 	mux.HandleFunc("POST /{lang}/t/{token}/bills/{id}/delete", a.deleteBill)
 	mux.HandleFunc("GET /{lang}/t/{token}/audit", a.auditPage)
 	mux.HandleFunc("GET /{lang}/t/{token}/recovery", a.recoveryPage)
@@ -1604,23 +1621,30 @@ func (a *App) billNewPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	people, err := a.store.ListBillPayers(trip.ID)
+	data, err := a.billPageData(trip)
 	if err != nil {
 		a.serverError(w, r, err)
 		return
+	}
+	a.render(w, r, "bill_new.html", data)
+}
+
+// billPageData loads what both bill forms show: the payers and the events.
+func (a *App) billPageData(trip store.Trip) (pageData, error) {
+	people, err := a.store.ListBillPayers(trip.ID)
+	if err != nil {
+		return pageData{}, err
 	}
 	events, err := a.store.ListEvents(trip.ID)
 	if err != nil {
-		a.serverError(w, r, err)
-		return
+		return pageData{}, err
 	}
-	eventPickers := buildEventPickers(events)
-	a.render(w, r, "bill_new.html", pageData{
+	return pageData{
 		Trip:         trip,
 		People:       people,
 		Events:       events,
-		EventPickers: eventPickers,
-	})
+		EventPickers: buildEventPickers(events),
+	}, nil
 }
 
 func buildEventPickers(events []store.Event) []eventPicker {
@@ -1654,55 +1678,62 @@ func (a *App) createBill(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	payerID, err := strconv.ParseInt(r.FormValue("payer_person_id"), 10, 64)
-	if err != nil {
-		a.serverError(w, r, errors.New("error.invalid_payer"))
-		return
-	}
-	amountCents, err := parseAmountCents(r.FormValue("amount"))
+	form, err := a.billFormFromRequest(r, trip)
 	if err != nil {
 		a.serverError(w, r, err)
 		return
 	}
-	eventIDs := make([]int64, 0)
-	for _, value := range r.PostForm["events"] {
-		eventID, err := strconv.ParseInt(value, 10, 64)
-		if err == nil {
-			eventIDs = append(eventIDs, eventID)
-		}
-	}
-	amountMode := r.FormValue("amount_mode")
-	unitAmountCents := int64(0)
-	if amountMode == "per_part" {
-		unitAmountCents = amountCents
-		participations, err := a.store.ListParticipationsForEvents(trip.ID, eventIDs)
-		if err != nil {
-			a.serverError(w, r, err)
-			return
-		}
-		totalParts := int64(0)
-		for _, participation := range participations {
-			totalParts += participation.WeightMicro
-		}
-		amountCents = roundPartsCents(unitAmountCents, totalParts)
-	} else {
-		amountMode = "total"
-	}
-	if _, err := a.store.CreateBill(
-		trip.ID,
-		r.FormValue("description"),
-		r.FormValue("bill_date"),
-		payerID,
-		amountCents,
-		amountMode,
-		unitAmountCents,
-		r.FormValue("note"),
-		eventIDs,
+	if _, err := a.store.CreateBill(trip.ID,
+		form.Description, form.BillDate, form.PayerPersonID,
+		form.AmountCents, form.AmountMode, form.UnitAmountCents, form.Note, form.EventIDs,
 	); err != nil {
 		a.serverError(w, r, err)
 		return
 	}
 	http.Redirect(w, r, localizedURL(r, "/t/"+trip.Token+"/bills"), http.StatusSeeOther)
+}
+
+// billFormFromRequest reads the fields of the add and edit bill forms. A
+// per-part bill stores the total its current participations add up to.
+func (a *App) billFormFromRequest(r *http.Request, trip store.Trip) (billInput, error) {
+	payerID, err := strconv.ParseInt(r.FormValue("payer_person_id"), 10, 64)
+	if err != nil {
+		return billInput{}, errors.New("error.invalid_payer")
+	}
+	amountCents, err := parseAmountCents(r.FormValue("amount"))
+	if err != nil {
+		return billInput{}, err
+	}
+	eventIDs := make([]int64, 0, len(r.PostForm["events"]))
+	for _, value := range r.PostForm["events"] {
+		if eventID, err := strconv.ParseInt(value, 10, 64); err == nil {
+			eventIDs = append(eventIDs, eventID)
+		}
+	}
+	form := billInput{
+		Description:   r.FormValue("description"),
+		BillDate:      r.FormValue("bill_date"),
+		PayerPersonID: payerID,
+		AmountCents:   amountCents,
+		AmountMode:    r.FormValue("amount_mode"),
+		Note:          r.FormValue("note"),
+		EventIDs:      eventIDs,
+	}
+	if form.AmountMode != "per_part" {
+		form.AmountMode = "total"
+		return form, nil
+	}
+	participations, err := a.store.ListParticipationsForEvents(trip.ID, eventIDs)
+	if err != nil {
+		return billInput{}, err
+	}
+	totalParts := int64(0)
+	for _, participation := range participations {
+		totalParts += participation.WeightMicro
+	}
+	form.UnitAmountCents = form.AmountCents
+	form.AmountCents = roundPartsCents(form.UnitAmountCents, totalParts)
+	return form, nil
 }
 
 func roundPartsCents(pricePerPartCents, totalPartsMicro int64) int64 {
@@ -1712,6 +1743,77 @@ func roundPartsCents(pricePerPartCents, totalPartsMicro int64) int64 {
 		rounded++
 	}
 	return rounded
+}
+
+// billEditPage shows one bill. Editors get the fields they filled in when the
+// bill was created; read-only links get a plain summary.
+func (a *App) billEditPage(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	billID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.notFound(w, r)
+		return
+	}
+	bill, err := a.store.GetBill(trip.ID, billID)
+	if err != nil || bill.DeletedAt != 0 {
+		a.notFound(w, r)
+		return
+	}
+	data, err := a.billPageData(trip)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	billEvents, err := a.store.ListBillEvents(trip.ID, bill.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	eventNames := make(map[int64]string, len(data.Events))
+	for _, event := range data.Events {
+		eventNames[event.ID] = event.Date + " - " + event.Name
+	}
+	data.Bill = bill
+	data.CheckedEvents = make(map[int64]bool, len(billEvents))
+	data.PayerNames = make(map[int64]string, len(data.People))
+	for _, person := range data.People {
+		data.PayerNames[person.ID] = person.Name
+	}
+	for _, eventID := range billEvents {
+		data.CheckedEvents[eventID] = true
+		if name, ok := eventNames[eventID]; ok {
+			data.BillEventNames = append(data.BillEventNames, name)
+		}
+	}
+	a.render(w, r, "bill_edit.html", data)
+}
+
+func (a *App) updateBill(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	billID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.notFound(w, r)
+		return
+	}
+	form, err := a.billFormFromRequest(r, trip)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	if _, err := a.store.UpdateBill(trip.ID, billID,
+		form.Description, form.BillDate, form.PayerPersonID,
+		form.AmountCents, form.AmountMode, form.UnitAmountCents, form.Note, form.EventIDs,
+	); err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, localizedURL(r, fmt.Sprintf("/t/%s/bills/%d", trip.Token, billID)), http.StatusSeeOther)
 }
 
 func (a *App) deleteBill(w http.ResponseWriter, r *http.Request) {

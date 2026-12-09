@@ -66,7 +66,7 @@ func TestReadOnlyLink(t *testing.T) {
 
 	readOnlyPages := []string{
 		"", "/families", "/events", fmt.Sprintf("/events/%d", a.event.ID),
-		"/bills", "/settlements", "/audit",
+		"/bills", fmt.Sprintf("/bills/%d", a.bill.ID), "/settlements", "/audit",
 	}
 	for _, suffix := range readOnlyPages {
 		status, _ := env.get(t, "/en/t/"+a.trip.ReadToken+suffix)
@@ -94,7 +94,8 @@ func TestReadOnlyLink(t *testing.T) {
 		fmt.Sprintf("/families/%d/attendance/edit", a.family.ID),
 		fmt.Sprintf("/families/%d/members/edit", a.family.ID),
 		"/events", "/events/new", fmt.Sprintf("/events/%d", a.event.ID),
-		"/bills", "/bills/new", "/settlements", "/audit", "/recovery", "/settings",
+		"/bills", "/bills/new", fmt.Sprintf("/bills/%d", a.bill.ID),
+		"/settlements", "/audit", "/recovery", "/settings",
 	}
 	for _, suffix := range editingPages {
 		status, _ := env.get(t, "/en/t/"+a.trip.Token+suffix)

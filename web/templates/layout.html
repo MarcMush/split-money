@@ -60,6 +60,8 @@
       {{template "settlements_content" .}}
     {{else if eq .Page "bill_new_content"}}
       {{template "bill_new_content" .}}
+    {{else if eq .Page "bill_edit_content"}}
+      {{template "bill_edit_content" .}}
     {{else if eq .Page "audit_content"}}
       {{template "audit_content" .}}
     {{else if eq .Page "recovery_content"}}

@@ -37,37 +37,7 @@
     </label>
     <fieldset>
       <legend>{{t .Language "bills.linked_events"}}</legend>
-      <div data-event-picker>
-      {{range .EventPickers}}
-        <div class="event-picker-group" {{if .Series}}data-event-series{{end}}>
-          <div class="event-picker-parent">
-            {{if .Series}}
-              <input type="checkbox" data-event-series-toggle aria-label="{{.Name}}">
-            {{else}}
-              {{range .Events}}<input type="checkbox" name="events" value="{{.ID}}">{{end}}
-            {{end}}
-            {{if .Series}}
-              <button type="button" class="event-picker-label" data-event-series-expand aria-expanded="false" aria-label="{{t $.Language "bills.expand_events"}}: {{.Name}}">
-                {{.Name}} ({{len .Events}})
-                <span class="event-picker-expand" aria-hidden="true"><span></span></span>
-              </button>
-            {{else}}
-              <span>{{.Name}}</span>
-            {{end}}
-          </div>
-          {{if .Series}}
-          <div class="event-picker-children" hidden>
-            {{range .Events}}
-            <label class="event-picker-child">
-              <input type="checkbox" name="events" value="{{.ID}}" data-event-series-item>
-              {{.Name}} ({{.Date}})
-            </label>
-            {{end}}
-          </div>
-          {{end}}
-        </div>
-      {{end}}
-      </div>
+      {{template "event_picker" .}}
     </fieldset>
     <button type="submit">{{t .Language "bills.add"}}</button>
   </form>

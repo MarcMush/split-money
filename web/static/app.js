@@ -160,6 +160,14 @@ document.addEventListener("change", (event) => {
 
 document.addEventListener("DOMContentLoaded", () => {
   initializeAttendanceControls();
+  document.querySelectorAll("[data-event-series]").forEach((series) => {
+    const toggle = series.querySelector("[data-event-series-toggle]");
+    const items = Array.from(series.querySelectorAll("[data-event-series-item]"));
+    if (!toggle || items.length === 0) return;
+    const selected = items.filter((item) => item.checked).length;
+    toggle.checked = selected === items.length;
+    toggle.indeterminate = selected > 0 && selected < items.length;
+  });
   document.querySelectorAll("[data-mixed='true'][data-family-event]").forEach((checkbox) => {
     checkbox.indeterminate = true;
   });

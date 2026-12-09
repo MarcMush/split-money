@@ -156,6 +156,7 @@
   "bills.expand_events": "Déplier ou replier les dates",
   "bills.require_setup": "Ajoutez au moins une personne et un événement avant de créer une dépense.",
   "bills.list": "Liste des dépenses",
+  "bills.detail": "Détails de la dépense",
   "events.title": "Journées, repas et activités",
   "events.add": "Ajouter un événement",
   "events.name": "Nom de l'événement",
