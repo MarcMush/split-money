@@ -724,30 +724,8 @@ func (s *Store) CreateFamilyWithMembers(tripID int64, name, paymentMode string, 
 		}
 	}
 	if paymentMode == "separate" {
-		for _, member := range members {
-			memberName := strings.TrimSpace(member.Name)
-			if memberName == "" {
-				continue
-			}
-			weight := member.DefaultWeightMicro
-			if weight <= 0 {
-				weight = 1000000
-			}
-			personResult, err := tx.Exec(
-				`INSERT INTO people(trip_id, family_id, name, is_household_payer, default_weight_micro, created_at) VALUES (?, ?, ?, 0, ?, ?)`,
-				tripID, familyID, memberName, weight, nowUnix(),
-			)
-			if err != nil {
-				tx.Rollback()
-				return Family{}, err
-			}
-			personID, err := personResult.LastInsertId()
-			if err != nil {
-				tx.Rollback()
-				return Family{}, err
-			}
-			person := Person{ID: personID, TripID: tripID, FamilyID: familyID, Name: memberName, DefaultWeightMicro: weight}
-			if err := s.auditTx(tx, tripID, "create", "person", personID, nil, person); err != nil {
+		for _, member := range cleanFamilyMembers(members) {
+			if _, err := s.insertFamilyMemberTx(tx, tripID, familyID, member); err != nil {
 				tx.Rollback()
 				return Family{}, err
 			}
@@ -774,6 +752,32 @@ func (s *Store) CreateFamilyWithMembers(tripID int64, name, paymentMode string, 
 		return Family{}, err
 	}
 	return family, nil
+}
+
+// insertFamilyMemberTx creates one person of a separate family and its audit row.
+func (s *Store) insertFamilyMemberTx(tx *sql.Tx, tripID, familyID int64, member FamilyMember) (Person, error) {
+	name := strings.TrimSpace(member.Name)
+	weight := member.DefaultWeightMicro
+	if weight <= 0 {
+		weight = 1000000
+	}
+	result, err := tx.Exec(
+		`INSERT INTO people(trip_id, family_id, name, is_household_payer, default_weight_micro, created_at)
+		 VALUES (?, ?, ?, 0, ?, ?)`,
+		tripID, familyID, name, weight, nowUnix(),
+	)
+	if err != nil {
+		return Person{}, err
+	}
+	personID, err := result.LastInsertId()
+	if err != nil {
+		return Person{}, err
+	}
+	person := Person{ID: personID, TripID: tripID, FamilyID: familyID, Name: name, DefaultWeightMicro: weight}
+	if err := s.auditTx(tx, tripID, "create", "person", personID, nil, person); err != nil {
+		return Person{}, err
+	}
+	return person, nil
 }
 
 func (s *Store) UpdateFamily(tripID, familyID int64, name string, memberCount int64, arrivalDate, departureDate string) error {

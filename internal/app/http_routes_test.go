@@ -431,6 +431,37 @@ var mutationRoutes = []mutationRoute{
 		},
 	},
 	{
+		name: "family-members-save",
+		path: func(f fixture) string {
+			return f.path(fmt.Sprintf("/families/%d/members", f.family.ID))
+		},
+		form: func(f fixture) url.Values {
+			return url.Values{
+				"person_id":      {strconv.FormatInt(f.person().ID, 10)},
+				"name":           {"Renamed person"},
+				"default_weight": {"2"},
+			}
+		},
+		foreign: func(a, b fixture) (string, url.Values) {
+			return a.path(fmt.Sprintf("/families/%d/members", b.family.ID)),
+				url.Values{
+					"person_id":      {strconv.FormatInt(b.person().ID, 10)},
+					"name":           {"Renamed B person"},
+					"default_weight": {"2"},
+				}
+		},
+	},
+	{
+		name: "family-type",
+		path: func(f fixture) string {
+			return f.path(fmt.Sprintf("/families/%d/type", f.family.ID))
+		},
+		form: func(f fixture) url.Values { return url.Values{} },
+		foreign: func(a, b fixture) (string, url.Values) {
+			return a.path(fmt.Sprintf("/families/%d/type", b.family.ID)), url.Values{}
+		},
+	},
+	{
 		name: "entity-restore",
 		path: func(f fixture) string {
 			return f.path(fmt.Sprintf("/restore/family/%d", f.family.ID))

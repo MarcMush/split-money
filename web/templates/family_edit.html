@@ -71,6 +71,15 @@
 </section>
 {{end}}
 
+<section class="card summary-card">
+  <div class="card-heading">
+    <h2>{{t .Language "families.type"}}</h2>
+  </div>
+  <p>{{familyMode .Language .Family.PaymentMode}}</p>
+  <p>{{t .Language "families.change_type_hint"}}</p>
+  <a class="button secondary" href="/{{.Language}}/t/{{.Trip.Token}}/families/{{.Family.ID}}/type/edit">{{t .Language "families.change_type"}}</a>
+</section>
+
 <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/families/{{.Family.ID}}/delete" onsubmit="return confirm('{{t .Language "confirm.delete_family"}}')">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <button class="link danger" type="submit">{{t .Language "common.delete"}}</button>

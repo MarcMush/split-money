@@ -28,9 +28,10 @@ type attendanceKey struct {
 }
 
 type familyAttendancePayload struct {
-	Date          string  `json:"date"`
-	TogetherCount int64   `json:"together_count"`
-	PersonIDs     []int64 `json:"person_ids"`
+	Date           string  `json:"date"`
+	TogetherCount  int64   `json:"together_count"`
+	TogetherWeight int64   `json:"together_weight,omitempty"`
+	PersonIDs      []int64 `json:"person_ids"`
 }
 
 type eventParticipationPayload struct {
@@ -295,9 +296,13 @@ func (s *Store) ImportAudit(records []AuditRecord) (Trip, error) {
 				}
 			}
 			if payload.TogetherCount > 0 {
+				weight := payload.TogetherCount * 1000000
+				if payload.TogetherWeight > 0 {
+					weight = payload.TogetherWeight
+				}
 				attendance[attendanceKey{FamilyID: entityID, Date: payload.Date}] = AttendanceDefault{
 					FamilyID: entityID, Date: payload.Date, Selected: true,
-					WeightMicro: payload.TogetherCount * 1000000,
+					WeightMicro: weight,
 				}
 			}
 			for _, personID := range payload.PersonIDs {

@@ -58,6 +58,8 @@ type pageData struct {
 	Families         []store.Family
 	FamilyCards      []familyCard
 	Family           store.Family
+	FamilyTypeTarget string
+	MemberInputs     []store.FamilyMember
 	People           []store.Person
 	Events           []store.Event
 	EventPickers     []eventPicker
@@ -320,9 +322,12 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /{lang}/t/{token}/families/{id}/edit", a.familyEditPage)
 	mux.HandleFunc("GET /{lang}/t/{token}/families/{id}/attendance/edit", a.familyAttendanceEditPage)
 	mux.HandleFunc("GET /{lang}/t/{token}/families/{id}/members/edit", a.familyMembersEditPage)
+	mux.HandleFunc("GET /{lang}/t/{token}/families/{id}/type/edit", a.familyTypePage)
+	mux.HandleFunc("POST /{lang}/t/{token}/families/{id}/type", a.changeFamilyType)
 	mux.HandleFunc("POST /{lang}/t/{token}/families", a.createFamily)
 	mux.HandleFunc("POST /{lang}/t/{token}/families/{id}/update", a.updateFamily)
 	mux.HandleFunc("POST /{lang}/t/{token}/families/{id}/attendance", a.updateFamilyAttendance)
+	mux.HandleFunc("POST /{lang}/t/{token}/families/{id}/members", a.saveFamilyMembers)
 	mux.HandleFunc("POST /{lang}/t/{token}/families/{id}/delete", a.deleteFamily)
 	mux.HandleFunc("POST /{lang}/t/{token}/people", a.createPerson)
 	mux.HandleFunc("POST /{lang}/t/{token}/people/{id}/update", a.updatePerson)
@@ -921,6 +926,77 @@ func (a *App) familyAttendanceEditPage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// familyTypePage shows what a family type change does before it is applied.
+func (a *App) familyTypePage(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.editableTripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	family, ok := a.familyFromPath(w, r, trip)
+	if !ok {
+		return
+	}
+	target := "separate"
+	members := make([]store.FamilyMember, 0)
+	if family.PaymentMode == "separate" {
+		target = "together"
+	} else {
+		payerName := family.Name
+		if payer, err := a.store.GetPerson(trip.ID, family.DefaultPayerID); err == nil {
+			payerName = payer.Name
+		}
+		members = append(members, store.FamilyMember{Name: payerName, DefaultWeightMicro: 1000000})
+	}
+	a.render(w, r, "family_type.html", pageData{
+		Trip:             trip,
+		Family:           family,
+		FamilyTypeTarget: target,
+		MemberInputs:     members,
+	})
+}
+
+// changeFamilyType applies the change the confirm page described.
+func (a *App) changeFamilyType(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	family, ok := a.familyFromPath(w, r, trip)
+	if !ok {
+		return
+	}
+	var err error
+	if family.PaymentMode == "together" {
+		members, parseErr := familyMembersFromForm(r)
+		if parseErr != nil {
+			a.serverError(w, r, parseErr)
+			return
+		}
+		err = a.store.SplitFamily(trip.ID, family.ID, members)
+	} else {
+		err = a.store.JoinFamily(trip.ID, family.ID)
+	}
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, localizedURL(r, fmt.Sprintf("/t/%s/families/%d/edit", trip.Token, family.ID)), http.StatusSeeOther)
+}
+
+func (a *App) familyFromPath(w http.ResponseWriter, r *http.Request, trip store.Trip) (store.Family, bool) {
+	familyID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.notFound(w, r)
+		return store.Family{}, false
+	}
+	family, err := a.store.GetFamily(familyID)
+	if err != nil || family.TripID != trip.ID {
+		a.notFound(w, r)
+		return store.Family{}, false
+	}
+	return family, true
+}
+
 func (a *App) familyMembersEditPage(w http.ResponseWriter, r *http.Request) {
 	trip, family, people, _, ok := a.familyEditData(w, r)
 	if !ok {
@@ -933,19 +1009,111 @@ func (a *App) familyMembersEditPage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// saveFamilyMembers saves every row of the members page in one request.
+// A row without a person id creates a member, and a current member that is
+// not in the form is deleted.
+func (a *App) saveFamilyMembers(w http.ResponseWriter, r *http.Request) {
+	trip, ok := a.tripFromRequest(w, r)
+	if !ok {
+		return
+	}
+	family, ok := a.familyFromPath(w, r, trip)
+	if !ok {
+		return
+	}
+	if family.PaymentMode != "separate" {
+		a.notFound(w, r)
+		return
+	}
+	ids := r.PostForm["person_id"]
+	names := r.PostForm["name"]
+	weights := r.PostForm["default_weight"]
+	arrivals := r.PostForm["arrival_date"]
+	departures := r.PostForm["departure_date"]
+
+	type memberRow struct {
+		id        int64
+		name      string
+		weight    int64
+		arrival   string
+		departure string
+	}
+	rows := make([]memberRow, 0, len(names))
+	kept := make(map[int64]bool, len(ids))
+	for index, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		rawWeight := formValueAt(weights, index)
+		if rawWeight == "" {
+			rawWeight = "1"
+		}
+		weight, err := parseWeight(rawWeight)
+		if err != nil {
+			a.serverError(w, r, err)
+			return
+		}
+		row := memberRow{
+			name:      name,
+			weight:    weight,
+			arrival:   formValueAt(arrivals, index),
+			departure: formValueAt(departures, index),
+		}
+		row.id, _ = strconv.ParseInt(formValueAt(ids, index), 10, 64)
+		if row.id > 0 {
+			person, err := a.store.GetPerson(trip.ID, row.id)
+			if err != nil || person.FamilyID != family.ID || person.DeletedAt != 0 {
+				a.notFound(w, r)
+				return
+			}
+			kept[row.id] = true
+		}
+		rows = append(rows, row)
+	}
+
+	people, err := a.store.ListNamedPeople(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	for _, person := range people {
+		if person.FamilyID != family.ID || kept[person.ID] {
+			continue
+		}
+		if err := a.store.SoftDelete(trip.ID, "person", person.ID); err != nil {
+			a.serverError(w, r, err)
+			return
+		}
+	}
+
+	for _, row := range rows {
+		if row.id == 0 {
+			if _, err := a.store.CreatePersonWithAttendance(
+				trip.ID, family.ID, row.name, row.weight, row.arrival, row.departure,
+			); err != nil {
+				a.serverError(w, r, err)
+				return
+			}
+			continue
+		}
+		if err := a.store.UpdatePerson(
+			trip.ID, row.id, row.name, row.weight, row.arrival, row.departure,
+		); err != nil {
+			a.serverError(w, r, err)
+			return
+		}
+	}
+	http.Redirect(w, r, localizedURL(r, fmt.Sprintf("/t/%s/families/%d/members/edit", trip.Token, family.ID)), http.StatusSeeOther)
+}
+
 func (a *App) familyEditData(w http.ResponseWriter, r *http.Request) (store.Trip, store.Family, []store.Person, []attendanceGroup, bool) {
 	trip, ok := a.editableTripFromRequest(w, r)
 	if !ok {
 		return store.Trip{}, store.Family{}, nil, nil, false
 	}
-	familyID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		a.notFound(w, r)
-		return store.Trip{}, store.Family{}, nil, nil, false
-	}
-	family, err := a.store.GetFamily(familyID)
-	if err != nil || family.TripID != trip.ID {
-		a.notFound(w, r)
+	family, ok := a.familyFromPath(w, r, trip)
+	if !ok {
 		return store.Trip{}, store.Family{}, nil, nil, false
 	}
 	people, err := a.store.ListNamedPeople(trip.ID)
@@ -1062,26 +1230,14 @@ func (a *App) createFamily(w http.ResponseWriter, r *http.Request) {
 	}
 	paymentMode := familyPaymentMode(r)
 	memberCount := familyMemberCount(r)
-	members := make([]store.FamilyMember, 0)
+	var members []store.FamilyMember
 	if paymentMode == "separate" {
-		names := r.PostForm["member_name"]
-		weights := r.PostForm["member_weight"]
-		for i, name := range names {
-			name = strings.TrimSpace(name)
-			if name == "" {
-				continue
-			}
-			rawWeight := "1"
-			if i < len(weights) {
-				rawWeight = weights[i]
-			}
-			weight, err := parseWeight(rawWeight)
-			if err != nil {
-				a.serverError(w, r, err)
-				return
-			}
-			members = append(members, store.FamilyMember{Name: name, DefaultWeightMicro: weight})
+		parsed, err := familyMembersFromForm(r)
+		if err != nil {
+			a.serverError(w, r, err)
+			return
 		}
+		members = parsed
 	}
 	_, err := a.store.CreateFamilyWithMembers(
 		trip.ID,
@@ -2176,6 +2332,37 @@ func (a *App) calculateBalances(trip store.Trip) ([]balanceView, []settlementVie
 		})
 	}
 	return balances, settlements, nil
+}
+
+// familyMembersFromForm reads the member names and weights of a family form.
+// A blank name means the row is not used.
+func familyMembersFromForm(r *http.Request) ([]store.FamilyMember, error) {
+	names := r.PostForm["member_name"]
+	weights := r.PostForm["member_weight"]
+	members := make([]store.FamilyMember, 0, len(names))
+	for index, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		rawWeight := formValueAt(weights, index)
+		if rawWeight == "" {
+			rawWeight = "1"
+		}
+		weight, err := parseWeight(rawWeight)
+		if err != nil {
+			return nil, err
+		}
+		members = append(members, store.FamilyMember{Name: name, DefaultWeightMicro: weight})
+	}
+	return members, nil
+}
+
+func formValueAt(values []string, index int) string {
+	if index < len(values) {
+		return values[index]
+	}
+	return ""
 }
 
 func familyPaymentMode(r *http.Request) string {

@@ -322,14 +322,20 @@ document.addEventListener("click", (event) => {
   if (addMember) {
     const roster = addMember.closest("[data-member-roster]");
     const rows = roster.querySelector("[data-member-rows]");
+    const template = roster.querySelector("template[data-member-row]");
     const firstRow = rows.querySelector("[data-member-row]");
-    if (!firstRow) {
+    const row = template
+      ? template.content.firstElementChild.cloneNode(true)
+      : firstRow?.cloneNode(true);
+    if (!row) {
       return;
     }
 
-    const row = firstRow.cloneNode(true);
     row.querySelectorAll("input").forEach((input) => {
-      input.value = input.name === "member_weight" ? "1" : "";
+      input.value =
+        input.name === "member_weight" || input.name === "default_weight"
+          ? "1"
+          : "";
     });
 
     let removeButton = row.querySelector("[data-remove-member]");
@@ -343,7 +349,7 @@ document.addEventListener("click", (event) => {
     }
 
     rows.appendChild(row);
-    row.querySelector("input[name='member_name']")?.focus();
+    row.querySelector("input[name='member_name'], input[name='name']")?.focus();
     return;
   }
 

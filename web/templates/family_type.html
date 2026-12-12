@@ -1,0 +1,39 @@
+{{define "family_type.html"}}
+{{template "layout" .}}
+{{end}}
+
+{{define "family_type_content"}}
+<div class="page-heading">
+  <h1>{{if eq .FamilyTypeTarget "separate"}}{{t .Language "families.split_title"}}{{else}}{{t .Language "families.join_title"}}{{end}}</h1>
+</div>
+
+<section class="card narrow">
+  <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/families/{{.Family.ID}}/type" class="form-grid">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    {{if eq .FamilyTypeTarget "separate"}}
+    <p>{{t .Language "families.split_warning"}}</p>
+    <p>{{t .Language "families.split_hint"}}</p>
+    <div data-member-roster data-remove-member-label="{{t .Language "common.remove"}}">
+      <h2>{{t .Language "families.people"}}</h2>
+      <div data-member-rows>
+        {{range .MemberInputs}}
+        <div class="member-row" data-member-row>
+          <label>{{t $.Language "families.person_name"}}
+            <input name="member_name" value="{{.Name}}" required>
+          </label>
+          <label>{{t $.Language "participation.weight"}}
+            <input name="member_weight" inputmode="decimal" value="{{weight .DefaultWeightMicro}}">
+          </label>
+        </div>
+        {{end}}
+      </div>
+      <button type="button" class="secondary" data-add-member>{{t .Language "families.add_person"}}</button>
+    </div>
+    {{else}}
+    <p>{{t .Language "families.join_warning"}}</p>
+    {{end}}
+    <button type="submit">{{t .Language "common.continue"}}</button>
+    <a class="button secondary" href="/{{.Language}}/t/{{.Trip.Token}}/families/{{.Family.ID}}/edit">{{t .Language "common.cancel"}}</a>
+  </form>
+</section>
+{{end}}

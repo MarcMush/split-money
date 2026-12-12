@@ -9,29 +9,32 @@
 </div>
 
 <section class="card">
-  {{range .People}}
-  <form method="post" action="/{{$.Language}}/t/{{$.Trip.Token}}/people/{{.ID}}/update" class="member-row">
-    <input type="hidden" name="csrf" value="{{$.CSRF}}">
-    <label>{{t $.Language "families.person_name"}}<input name="name" value="{{.Name}}" required></label>
-    <label>{{t $.Language "participation.weight"}}<input name="default_weight" inputmode="decimal" value="{{weight .DefaultWeightMicro}}"></label>
-    <label>{{t $.Language "families.arrival_date"}}<input name="arrival_date" type="date" value="{{.ArrivalDate}}"></label>
-    <label>{{t $.Language "families.departure_date"}}<input name="departure_date" type="date" value="{{.DepartureDate}}"></label>
-    <button type="submit">{{t $.Language "common.save"}}</button>
-  </form>
-  <form method="post" action="/{{$.Language}}/t/{{$.Trip.Token}}/people/{{.ID}}/delete" onsubmit="return confirm('{{t $.Language "confirm.delete_person"}}')">
-    <input type="hidden" name="csrf" value="{{$.CSRF}}">
-    <button class="link danger" type="submit">{{t $.Language "common.delete"}}</button>
-  </form>
-  {{end}}
-
-  <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/people" class="member-row">
+  <form method="post" action="/{{.Language}}/t/{{.Trip.Token}}/families/{{.Family.ID}}/members" data-member-roster data-remove-member-label="{{t .Language "common.remove"}}">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <input type="hidden" name="family_id" value="{{.Family.ID}}">
-    <label>{{t .Language "families.person_name"}}<input name="name" required></label>
-    <label>{{t .Language "participation.weight"}}<input name="default_weight" inputmode="decimal" value="1"></label>
-    <label>{{t .Language "families.arrival_date"}}<input name="arrival_date" type="date" value="{{.Family.ArrivalDate}}"></label>
-    <label>{{t .Language "families.departure_date"}}<input name="departure_date" type="date" value="{{.Family.DepartureDate}}"></label>
-    <button type="submit">{{t .Language "families.add_person"}}</button>
+    <div data-member-rows>
+      {{range .People}}
+      <div class="member-row" data-member-row>
+        <input type="hidden" name="person_id" value="{{.ID}}">
+        <label>{{t $.Language "families.person_name"}}<input name="name" value="{{.Name}}" required></label>
+        <label>{{t $.Language "participation.weight"}}<input name="default_weight" inputmode="decimal" value="{{weight .DefaultWeightMicro}}"></label>
+        <label>{{t $.Language "families.arrival_date"}}<input name="arrival_date" type="date" value="{{.ArrivalDate}}"></label>
+        <label>{{t $.Language "families.departure_date"}}<input name="departure_date" type="date" value="{{.DepartureDate}}"></label>
+        <button type="button" class="link danger" data-remove-member>{{t $.Language "common.remove"}}</button>
+      </div>
+      {{end}}
+    </div>
+    <template data-member-row>
+      <div class="member-row" data-member-row>
+        <input type="hidden" name="person_id" value="">
+        <label>{{t .Language "families.person_name"}}<input name="name" value="" required></label>
+        <label>{{t .Language "participation.weight"}}<input name="default_weight" inputmode="decimal" value="1"></label>
+        <label>{{t .Language "families.arrival_date"}}<input name="arrival_date" type="date" value="{{.Family.ArrivalDate}}"></label>
+        <label>{{t .Language "families.departure_date"}}<input name="departure_date" type="date" value="{{.Family.DepartureDate}}"></label>
+        <button type="button" class="link danger" data-remove-member>{{t .Language "common.remove"}}</button>
+      </div>
+    </template>
+    <button type="button" class="secondary" data-add-member>{{t .Language "families.add_person"}}</button>
+    <button type="submit">{{t .Language "common.save"}}</button>
   </form>
 </section>
 {{end}}
