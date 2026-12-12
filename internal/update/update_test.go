@@ -43,7 +43,7 @@ func TestReleaseCheck(t *testing.T) {
 		State:  "outdated",
 		Hint:   "about.update_new_release",
 		Latest: "v0.0.2",
-		URL:    "https://github.com/MarcMush/split-money/releases/tag/v0.0.2",
+		URL:    "https://github.com/MarcMush/ardoise/releases/tag/v0.0.2",
 	}
 	if status != want {
 		t.Fatalf("status = %+v, want %+v", status, want)
@@ -102,7 +102,7 @@ func TestEdgeCheckBehind(t *testing.T) {
 		State:  "outdated",
 		Hint:   "about.update_behind",
 		Latest: masterCommit[:7],
-		URL:    "https://github.com/MarcMush/split-money/commit/" + masterCommit,
+		URL:    "https://github.com/MarcMush/ardoise/commit/" + masterCommit,
 	}
 	if status != want {
 		t.Fatalf("status = %+v, want %+v", status, want)

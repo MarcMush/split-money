@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const cookieName = "splitmoney_language"
+const cookieName = "ardoise_language"
 
 //go:embed locales/*.json
 var localeFiles embed.FS

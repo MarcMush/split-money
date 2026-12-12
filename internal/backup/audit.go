@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/MarcMush/split-money/internal/store"
+	"github.com/MarcMush/ardoise/internal/store"
 )
 
 var auditHeader = []string{

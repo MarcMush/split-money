@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MarcMush/split-money/internal/store"
+	"github.com/MarcMush/ardoise/internal/store"
 )
 
 // fixture is one seeded trip: a separate family with two people, one event
@@ -528,7 +528,7 @@ func newHTTPEnv(t *testing.T, builds ...Build) *httpEnv {
 		t.Fatalf("parse server URL: %v", err)
 	}
 	for _, cookie := range jar.Cookies(serverURL) {
-		if cookie.Name == "splitmoney_csrf" {
+		if cookie.Name == "ardoise_csrf" {
 			env.csrf = cookie.Value
 		}
 	}

@@ -1,7 +1,9 @@
-# Split Money
+# L'Ardoise
 
-Split Money is a small, open-source web app for sharing bills across families on
+L'Ardoise is a small, open-source web app for sharing bills across families on
 multi-day holidays.
+
+L'Ardoise is French for the tab you run up at the bar: it all goes on the slate.
 
 This was completely vibe-coded, use at your own risk.
 
@@ -33,21 +35,21 @@ To add another language:
 
 ## Run with Docker Compose
 
-`ghcr.io/marcmush/split-money` is published by CI: `latest` follows `v*` tags,
+`ghcr.io/marcmush/ardoise` is published by CI: `latest` follows `v*` tags,
 `edge` follows `master`. Pushing a `v*` tag also creates a GitHub release with
 generated notes, which is where the About page's update link points.
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/MarcMush/split-money/master/docker-compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/MarcMush/ardoise/master/docker-compose.yaml
 docker compose pull && docker compose up -d
 ```
 
 Open `http://<server>:28080` and update with the same two commands. Trips live in
-the `split-money-data` volume; with the container stopped, back it up with:
+the `ardoise-data` volume; with the container stopped, back it up with:
 
 ```sh
-docker run --rm -v split-money-data:/data -v "$PWD":/backup alpine \
-  tar czf /backup/split-money.tgz -C /data .
+docker run --rm -v ardoise-data:/data -v "$PWD":/backup alpine \
+  tar czf /backup/ardoise.tgz -C /data .
 ```
 
 Log in to `ghcr.io` first if the package is private. For local development,
@@ -58,6 +60,12 @@ The image declares a `HEALTHCHECK` that polls `GET /healthz`, which answers
 `docker compose ps` and `docker ps` show the container as healthy or unhealthy.
 A read-only data volume therefore turns the container unhealthy instead of
 failing only when someone saves.
+
+## Deploy on Google Cloud
+
+On the always-free `e2-micro` VM, use the boot script and steps in
+[deploy/gcp](deploy/gcp/README.md). It adds HTTPS through Caddy and a daily
+backup.
 
 ## Localized URLs
 
@@ -74,15 +82,15 @@ The root URL selects a language from the saved cookie or browser preferences.
 Install Go 1.26 or newer, then:
 
 ```sh
-go run ./cmd/split-money
+go run ./cmd/ardoise
 ```
 
-The default database is `data/split-money.db` and the server listens on port
+The default database is `data/ardoise.db` and the server listens on port
 `8080`. Environment variables:
 
 - `DB_PATH`: SQLite database path
 - `PORT`: HTTP port
-- `PUBLIC_URL`: public origin used in share links, for example `https://split.example.com` (optional; set it when a reverse proxy hides the original host)
+- `PUBLIC_URL`: public origin used in share links, for example `https://ardoise.example.com` (optional; set it when a reverse proxy hides the original host)
 - `UPDATE_CHECK`: set to `off` to stop the About page from asking GitHub for the latest release and commit (optional)
 
 Anyone who has a trip link can edit that trip. For private deployments, protect the
