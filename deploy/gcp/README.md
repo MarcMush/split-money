@@ -1,7 +1,7 @@
 # Deploy L'Ardoise on Google Cloud
 
 This runs L'Ardoise on the always-free `e2-micro` VM, with HTTPS and a daily
-backup. The cost stays at $0 while you stay inside the free limits.
+backup.
 
 ## What you get
 
@@ -18,8 +18,7 @@ metadata for settings, and it runs again on every boot.
 ## 1. Sign up
 
 1. Make a Google Cloud project: <https://console.cloud.google.com/projectcreate>.
-2. Link a billing account. New accounts get $300 of credit for **90 days**.
-   The credit is not monthly.
+2. Link a billing account. New accounts get $300 of credit for 90 days.
 3. Install the `gcloud` tool on your computer and log in:
 
    ```sh
