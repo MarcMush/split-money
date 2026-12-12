@@ -83,6 +83,9 @@ func (s *Store) ImportAudit(records []AuditRecord) (Trip, error) {
 		entityID := record.EntityID
 
 		switch entityType {
+		case "version":
+			// Version rows record app changes. They carry no trip data.
+			continue
 		case "trip":
 			if action != "create" && action != "update" {
 				return Trip{}, invalidAudit()

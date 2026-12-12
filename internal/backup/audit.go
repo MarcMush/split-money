@@ -3,6 +3,7 @@ package backup
 import (
 	"bytes"
 	"encoding/csv"
+	"encoding/json"
 	"strconv"
 	"strings"
 
@@ -124,4 +125,94 @@ func parseOptionalInt(value string) (int64, error) {
 		return 0, nil
 	}
 	return strconv.ParseInt(value, 10, 64)
+}
+
+// Warning describes a file that a newer app wrote. The import asks before it
+// loads such a file.
+type Warning struct {
+	App         string
+	Format      int
+	NewerFormat bool
+}
+
+// CheckManifest reports whether a backup needs a warning before import.
+func CheckManifest(manifest Manifest, appVersion string, format int) (Warning, bool) {
+	return checkVersion(manifest.App, manifest.Format, format, appVersion)
+}
+
+// CheckAuditVersions walks an audit log in order and reports the first version
+// row that is newer than this app. Version rows are skipped while rebuilding.
+func CheckAuditVersions(records []store.AuditRecord, appVersion string, format int) (Warning, bool) {
+	var appWarning Warning
+	foundAppWarning := false
+	for _, record := range records {
+		if !strings.EqualFold(strings.TrimSpace(record.EntityType), "version") {
+			continue
+		}
+		var snapshot store.AppVersion
+		if err := json.Unmarshal([]byte(record.AfterJSON), &snapshot); err != nil {
+			continue
+		}
+		warning, newer := checkVersion(snapshot.App, snapshot.Format, format, appVersion)
+		if !newer {
+			continue
+		}
+		if warning.NewerFormat {
+			return warning, true
+		}
+		if !foundAppWarning {
+			appWarning = warning
+			foundAppWarning = true
+		}
+	}
+	return appWarning, foundAppWarning
+}
+
+func checkVersion(app string, fileFormat, format int, appVersion string) (Warning, bool) {
+	warning := Warning{App: strings.TrimSpace(app), Format: fileFormat}
+	if fileFormat > format {
+		warning.NewerFormat = true
+		return warning, true
+	}
+	if fileFormat == format && newerApp(warning.App, appVersion) {
+		return warning, true
+	}
+	return Warning{}, false
+}
+
+func newerApp(fileApp, currentVersion string) bool {
+	fileParts, ok := parseVersion(fileApp)
+	if !ok {
+		return false
+	}
+	currentParts, ok := parseVersion(currentVersion)
+	if !ok {
+		return false
+	}
+	for index := range fileParts {
+		switch {
+		case fileParts[index] > currentParts[index]:
+			return true
+		case fileParts[index] < currentParts[index]:
+			return false
+		}
+	}
+	return false
+}
+
+func parseVersion(value string) ([3]int, bool) {
+	value = strings.TrimPrefix(strings.TrimSpace(value), "v")
+	parts := strings.Split(value, ".")
+	if len(parts) != 3 {
+		return [3]int{}, false
+	}
+	var parsed [3]int
+	for index, part := range parts {
+		number, err := strconv.Atoi(part)
+		if err != nil || number < 0 {
+			return [3]int{}, false
+		}
+		parsed[index] = number
+	}
+	return parsed, true
 }

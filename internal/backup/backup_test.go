@@ -1,12 +1,63 @@
 package backup_test
 
 import (
+	"archive/zip"
+	"bytes"
 	"path/filepath"
 	"testing"
 
 	"github.com/MarcMush/ardoise/internal/backup"
 	"github.com/MarcMush/ardoise/internal/store"
 )
+
+func TestManifestRoundTrip(t *testing.T) {
+	data := store.BackupData{Trip: store.Trip{
+		Name: "Trip", StartDate: "2026-07-10", EndDate: "2026-07-12", Currency: "EUR",
+	}}
+	archive, err := backup.Write(data, "v0.0.4")
+	if err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	decoded, manifest, err := backup.Read(archive)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if decoded.Trip.Name != "Trip" {
+		t.Fatalf("trip name = %q", decoded.Trip.Name)
+	}
+	if manifest.Format != backup.Format {
+		t.Fatalf("manifest format = %d, want %d", manifest.Format, backup.Format)
+	}
+	if manifest.App != "v0.0.4" {
+		t.Fatalf("manifest app = %q", manifest.App)
+	}
+}
+
+func TestMissingManifestIsFormatOne(t *testing.T) {
+	var buffer bytes.Buffer
+	archive := zip.NewWriter(&buffer)
+	file, err := archive.Create("trip.csv")
+	if err != nil {
+		t.Fatalf("create file: %v", err)
+	}
+	if _, err := file.Write([]byte("name,start_date,end_date,currency\nTrip,2026-07-10,2026-07-12,EUR\n")); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatalf("close archive: %v", err)
+	}
+
+	decoded, manifest, err := backup.Read(buffer.Bytes())
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if manifest.Format != 1 || manifest.App != "" {
+		t.Fatalf("manifest = %+v, want format 1 and no app", manifest)
+	}
+	if decoded.Trip.Name != "Trip" {
+		t.Fatalf("trip name = %q", decoded.Trip.Name)
+	}
+}
 
 func TestRoundTrip(t *testing.T) {
 	database, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
@@ -54,11 +105,11 @@ func TestRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("export: %v", err)
 	}
-	archive, err := backup.Write(data)
+	archive, err := backup.Write(data, "v0.0.1")
 	if err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	decoded, err := backup.Read(archive)
+	decoded, _, err := backup.Read(archive)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}

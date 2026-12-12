@@ -61,6 +61,12 @@ The image declares a `HEALTHCHECK` that polls `GET /healthz`, which answers
 A read-only data volume therefore turns the container unhealthy instead of
 failing only when someone saves.
 
+## Deploy on Google Cloud
+
+On the always-free `e2-micro` VM, use the boot script and steps in
+[deploy/gcp](deploy/gcp/README.md). It adds HTTPS through Caddy and a daily
+backup.
+
 ## Localized URLs
 
 Localized pages use a language prefix:

@@ -42,7 +42,7 @@ func TestAuditExportAndImport(t *testing.T) {
 	if err := writer.WriteField("csrf", env.csrf); err != nil {
 		t.Fatalf("write csrf: %v", err)
 	}
-	part, err := writer.CreateFormFile("audit", "audit.csv")
+	part, err := writer.CreateFormFile("file", "audit.csv")
 	if err != nil {
 		t.Fatalf("create file part: %v", err)
 	}
@@ -53,7 +53,7 @@ func TestAuditExportAndImport(t *testing.T) {
 		t.Fatalf("close multipart: %v", err)
 	}
 
-	request, err := http.NewRequest(http.MethodPost, env.server.URL+"/en/trips/import-audit", body)
+	request, err := http.NewRequest(http.MethodPost, env.server.URL+"/en/trips/import", body)
 	if err != nil {
 		t.Fatalf("import request: %v", err)
 	}
