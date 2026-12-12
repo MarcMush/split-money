@@ -66,6 +66,8 @@
       {{template "audit_content" .}}
     {{else if eq .Page "recovery_content"}}
       {{template "recovery_content" .}}
+    {{else if eq .Page "import_warning_content"}}
+      {{template "import_warning_content" .}}
     {{end}}
   </main>
   <footer class="site-footer">

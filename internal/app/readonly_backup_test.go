@@ -187,7 +187,7 @@ func TestBackupExportAndImport(t *testing.T) {
 	if err := writer.WriteField("csrf", env.csrf); err != nil {
 		t.Fatalf("write csrf: %v", err)
 	}
-	part, err := writer.CreateFormFile("backup", "backup.zip")
+	part, err := writer.CreateFormFile("file", "backup.zip")
 	if err != nil {
 		t.Fatalf("create file part: %v", err)
 	}

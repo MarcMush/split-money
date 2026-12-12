@@ -30,28 +30,15 @@
 </section>
 
 <section class="card narrow">
-  <h2>{{t .Language "backup.restore_title"}}</h2>
-  <p>{{t .Language "backup.restore_hint"}}</p>
+  <h2>{{t .Language "import.title"}}</h2>
+  <p>{{t .Language "import.hint"}}</p>
   <form method="post" action="/{{.Language}}/trips/import" enctype="multipart/form-data" class="form-grid">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <label>
-      {{t .Language "backup.file"}}
-      <input type="file" name="backup" accept=".zip,application/zip" required>
+      {{t .Language "import.file"}}
+      <input type="file" name="file" accept=".zip,.csv,application/zip,text/csv" required>
     </label>
-    <button type="submit">{{t .Language "backup.restore"}}</button>
-  </form>
-</section>
-
-<section class="card narrow">
-  <h2>{{t .Language "audit.import_title"}}</h2>
-  <p>{{t .Language "audit.import_hint"}}</p>
-  <form method="post" action="/{{.Language}}/trips/import-audit" enctype="multipart/form-data" class="form-grid">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <label>
-      {{t .Language "audit.file"}}
-      <input type="file" name="audit" accept=".csv,text/csv" required>
-    </label>
-    <button type="submit">{{t .Language "audit.import"}}</button>
+    <button type="submit">{{t .Language "import.button"}}</button>
   </form>
 </section>
 {{end}}

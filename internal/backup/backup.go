@@ -6,6 +6,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"io"
 	"strconv"
@@ -17,7 +18,18 @@ import (
 // ErrInvalid marks an archive that cannot be restored.
 var ErrInvalid = errors.New("error.invalid_backup")
 
+// Format is the backup file format written by this app. Bump it when an older
+// app cannot read a new backup without losing data.
+const Format = 1
+
+// Manifest records which app version and file format wrote a backup.
+type Manifest struct {
+	Format int    `json:"format"`
+	App    string `json:"app"`
+}
+
 const (
+	manifestFile           = "manifest.json"
 	tripFile               = "trip.csv"
 	familiesFile           = "families.csv"
 	peopleFile             = "people.csv"
@@ -32,9 +44,21 @@ const (
 )
 
 // Write encodes a trip backup as a zip archive with one CSV file per table.
-func Write(data store.BackupData) ([]byte, error) {
+func Write(data store.BackupData, appVersion string) ([]byte, error) {
 	var buffer bytes.Buffer
 	archive := zip.NewWriter(&buffer)
+
+	manifest, err := json.Marshal(Manifest{Format: Format, App: strings.TrimSpace(appVersion)})
+	if err != nil {
+		return nil, err
+	}
+	entry, err := archive.Create(manifestFile)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := entry.Write(manifest); err != nil {
+		return nil, err
+	}
 
 	if err := writeCSV(archive, tripFile,
 		[]string{"name", "start_date", "end_date", "currency"},
@@ -158,24 +182,52 @@ func Write(data store.BackupData) ([]byte, error) {
 	return buffer.Bytes(), nil
 }
 
-// Read decodes a backup archive. Files it does not know are ignored, and a
-// missing optional file means an empty table.
-func Read(content []byte) (store.BackupData, error) {
+func readZipFile(file *zip.File) ([]byte, error) {
+	if file.UncompressedSize64 > maxFileSize {
+		return nil, ErrInvalid
+	}
+	reader, err := file.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	return io.ReadAll(io.LimitReader(reader, maxFileSize))
+}
+
+// Read decodes a backup archive and the manifest it carries. Files it does
+// not know are ignored, a missing optional file means an empty table, and a
+// backup without a manifest is treated as format 1.
+func Read(content []byte) (store.BackupData, Manifest, error) {
 	archive, err := zip.NewReader(bytes.NewReader(content), int64(len(content)))
 	if err != nil {
-		return store.BackupData{}, ErrInvalid
+		return store.BackupData{}, Manifest{}, ErrInvalid
 	}
 	var data store.BackupData
+	manifest := Manifest{Format: Format}
 	hasTrip := false
 	for _, file := range archive.File {
+		if file.Name == manifestFile {
+			raw, err := readZipFile(file)
+			if err != nil {
+				return store.BackupData{}, Manifest{}, ErrInvalid
+			}
+			if err := json.Unmarshal(raw, &manifest); err != nil {
+				return store.BackupData{}, Manifest{}, ErrInvalid
+			}
+			manifest.App = strings.TrimSpace(manifest.App)
+			if manifest.Format <= 0 {
+				manifest.Format = Format
+			}
+			continue
+		}
 		rows, err := readCSV(file)
 		if err != nil {
-			return store.BackupData{}, ErrInvalid
+			return store.BackupData{}, Manifest{}, ErrInvalid
 		}
 		switch file.Name {
 		case tripFile:
 			if len(rows) != 1 || len(rows[0]) < 4 {
-				return store.BackupData{}, ErrInvalid
+				return store.BackupData{}, Manifest{}, ErrInvalid
 			}
 			data.Trip = store.Trip{
 				Name:      rows[0][0],
@@ -188,7 +240,7 @@ func Read(content []byte) (store.BackupData, error) {
 			for _, row := range rows {
 				family, err := parseFamily(row)
 				if err != nil {
-					return store.BackupData{}, ErrInvalid
+					return store.BackupData{}, Manifest{}, ErrInvalid
 				}
 				data.Families = append(data.Families, family)
 			}
@@ -196,7 +248,7 @@ func Read(content []byte) (store.BackupData, error) {
 			for _, row := range rows {
 				person, err := parsePerson(row)
 				if err != nil {
-					return store.BackupData{}, ErrInvalid
+					return store.BackupData{}, Manifest{}, ErrInvalid
 				}
 				data.People = append(data.People, person)
 			}
@@ -204,7 +256,7 @@ func Read(content []byte) (store.BackupData, error) {
 			for _, row := range rows {
 				event, err := parseEvent(row)
 				if err != nil {
-					return store.BackupData{}, ErrInvalid
+					return store.BackupData{}, Manifest{}, ErrInvalid
 				}
 				data.Events = append(data.Events, event)
 			}
@@ -212,7 +264,7 @@ func Read(content []byte) (store.BackupData, error) {
 			for _, row := range rows {
 				participation, err := parseParticipation(row)
 				if err != nil {
-					return store.BackupData{}, ErrInvalid
+					return store.BackupData{}, Manifest{}, ErrInvalid
 				}
 				data.Participations = append(data.Participations, participation)
 			}
@@ -220,7 +272,7 @@ func Read(content []byte) (store.BackupData, error) {
 			for _, row := range rows {
 				value, err := parseAttendance(row)
 				if err != nil {
-					return store.BackupData{}, ErrInvalid
+					return store.BackupData{}, Manifest{}, ErrInvalid
 				}
 				data.AttendanceDefaults = append(data.AttendanceDefaults, value)
 			}
@@ -228,22 +280,22 @@ func Read(content []byte) (store.BackupData, error) {
 			for _, row := range rows {
 				bill, err := parseBill(row)
 				if err != nil {
-					return store.BackupData{}, ErrInvalid
+					return store.BackupData{}, Manifest{}, ErrInvalid
 				}
 				data.Bills = append(data.Bills, bill)
 			}
 		case billEventsFile:
 			for _, row := range rows {
 				if len(row) < 2 {
-					return store.BackupData{}, ErrInvalid
+					return store.BackupData{}, Manifest{}, ErrInvalid
 				}
 				billID, err := parseInt(row[0])
 				if err != nil {
-					return store.BackupData{}, ErrInvalid
+					return store.BackupData{}, Manifest{}, ErrInvalid
 				}
 				eventID, err := parseInt(row[1])
 				if err != nil {
-					return store.BackupData{}, ErrInvalid
+					return store.BackupData{}, Manifest{}, ErrInvalid
 				}
 				data.BillEvents = append(data.BillEvents, store.BillEvent{BillID: billID, EventID: eventID})
 			}
@@ -251,16 +303,16 @@ func Read(content []byte) (store.BackupData, error) {
 			for _, row := range rows {
 				transfer, err := parseTransfer(row)
 				if err != nil {
-					return store.BackupData{}, ErrInvalid
+					return store.BackupData{}, Manifest{}, ErrInvalid
 				}
 				data.Transfers = append(data.Transfers, transfer)
 			}
 		}
 	}
 	if !hasTrip {
-		return store.BackupData{}, ErrInvalid
+		return store.BackupData{}, Manifest{}, ErrInvalid
 	}
-	return data, nil
+	return data, manifest, nil
 }
 
 func writeCSV(archive *zip.Writer, name string, header []string, rows [][]string) error {

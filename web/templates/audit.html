@@ -12,7 +12,7 @@
   <ol class="audit-list">
   {{range .AuditRecords}}
     <li>
-      <div><strong>{{auditAction $.Language .Action}}</strong> {{auditEntity $.Language .EntityType}} #{{.EntityID}}</div>
+      <div><strong>{{auditAction $.Language .Action}}</strong> {{auditEntity $.Language .EntityType}}{{if .EntityID}} #{{.EntityID}}{{end}}</div>
       <small>{{unixDate $.Language .CreatedAt}} - {{if eq .Actor "shared-link"}}{{t $.Language "actor.shared_link"}}{{else}}{{.Actor}}{{end}}</small>
       {{if .BeforeJSON}}<details><summary>{{t $.Language "audit.before"}}</summary><pre>{{.BeforeJSON}}</pre></details>{{end}}
       {{if .AfterJSON}}<details><summary>{{t $.Language "audit.after"}}</summary><pre>{{.AfterJSON}}</pre></details>{{end}}

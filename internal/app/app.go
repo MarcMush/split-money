@@ -44,6 +44,9 @@ type App struct {
 
 	// Update checks the latest release and commit; nil skips the check.
 	Update *update.Checker
+
+	// pending keeps uploads that wait for the import warning answer.
+	pending pendingImports
 }
 
 type pageData struct {
@@ -68,6 +71,7 @@ type pageData struct {
 	BillShares       []billShareView
 	BillPartsMicro   int64
 	AuditRecords     []store.AuditRecord
+	ImportWarning    *importWarningView
 	Deleted          []store.DeletedEntity
 	Event            store.Event
 	EventSummary     eventSummary
@@ -90,6 +94,15 @@ type pageData struct {
 	SourceURL        string
 	LatestURL        string
 	Update           *update.Status
+}
+
+type importWarningView struct {
+	Token         string
+	App           string
+	Format        int
+	NewerFormat   bool
+	CurrentApp    string
+	CurrentFormat int
 }
 
 type balanceView struct {
@@ -230,6 +243,11 @@ func New(store *store.Store, builds ...Build) (*App, error) {
 	if len(builds) > 0 {
 		application.build = builds[0]
 	}
+	// Record the app and format version when they change, so audit logs show
+	// where a file was written by another version.
+	if err := application.store.SyncAppVersion(application.build.Version, backup.Format); err != nil {
+		return nil, err
+	}
 	return application, nil
 }
 
@@ -289,8 +307,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /{lang}", a.home)
 	mux.HandleFunc("GET /{lang}/about", a.aboutPage)
 	mux.HandleFunc("POST /{lang}/trips", a.createTrip)
-	mux.HandleFunc("POST /{lang}/trips/import", a.importBackup)
-	mux.HandleFunc("POST /{lang}/trips/import-audit", a.importAudit)
+	mux.HandleFunc("POST /{lang}/trips/import", a.importTrip)
 
 	mux.HandleFunc("GET /{lang}/t/{token}", a.dashboard)
 	mux.HandleFunc("GET /{lang}/t/{token}/settlements", a.settlementsPage)
@@ -687,7 +704,7 @@ func (a *App) exportBackup(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	archive, err := backup.Write(data)
+	archive, err := backup.Write(data, a.build.Version)
 	if err != nil {
 		a.serverError(w, r, err)
 		return
@@ -727,26 +744,66 @@ func (a *App) exportAudit(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a *App) importAudit(w http.ResponseWriter, r *http.Request) {
+// importTrip rebuilds a trip from a backup zip or an audit log CSV. The file
+// content tells the two apart, so the home page needs one button only.
+func (a *App) importTrip(w http.ResponseWriter, r *http.Request) {
 	language := r.PathValue("lang")
 	if !i18n.Supported(language) {
 		a.notFound(w, r)
 		return
 	}
-	file, _, err := r.FormFile("audit")
+	if token := strings.TrimSpace(r.FormValue("pending")); token != "" {
+		if r.FormValue("choice") == "cancel" {
+			a.pending.discard(token)
+			http.Redirect(w, r, "/"+language, http.StatusSeeOther)
+			return
+		}
+		content, ok := a.pending.take(token)
+		if !ok {
+			a.render(w, r, "home.html", pageData{Error: i18n.T(language, "error.invalid_import")})
+			return
+		}
+		a.finishImport(w, r, content, true)
+		return
+	}
+	file, _, err := r.FormFile("file")
 	if err != nil {
-		a.render(w, r, "home.html", pageData{Error: i18n.T(language, "error.invalid_audit")})
+		a.render(w, r, "home.html", pageData{Error: i18n.T(language, "error.invalid_import")})
 		return
 	}
 	defer file.Close()
 	content, err := io.ReadAll(io.LimitReader(file, 32<<20))
 	if err != nil {
-		a.render(w, r, "home.html", pageData{Error: i18n.T(language, "error.invalid_audit")})
+		a.render(w, r, "home.html", pageData{Error: i18n.T(language, "error.invalid_import")})
+		return
+	}
+	a.finishImport(w, r, content, false)
+}
+
+// finishImport reads a backup archive or an audit log and imports it. A file
+// from a newer version asks first, unless the user already confirmed.
+func (a *App) finishImport(w http.ResponseWriter, r *http.Request, content []byte, confirmed bool) {
+	language := i18n.FromRequest(r)
+	if data, manifest, err := backup.Read(content); err == nil {
+		if warning, newer := backup.CheckManifest(manifest, a.build.Version, backup.Format); newer && !confirmed {
+			a.confirmImport(w, r, content, warning)
+			return
+		}
+		trip, err := a.store.ImportBackup(data)
+		if err != nil {
+			a.render(w, r, "home.html", pageData{Error: translateError(r, err)})
+			return
+		}
+		http.Redirect(w, r, "/"+language+"/t/"+trip.Token, http.StatusSeeOther)
 		return
 	}
 	records, err := backup.ReadAudit(content)
 	if err != nil {
-		a.render(w, r, "home.html", pageData{Error: i18n.T(language, "error.invalid_audit")})
+		a.render(w, r, "home.html", pageData{Error: i18n.T(language, "error.invalid_import")})
+		return
+	}
+	if warning, newer := backup.CheckAuditVersions(records, a.build.Version, backup.Format); newer && !confirmed {
+		a.confirmImport(w, r, content, warning)
 		return
 	}
 	trip, err := a.store.ImportAudit(records)
@@ -757,34 +814,21 @@ func (a *App) importAudit(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/"+language+"/t/"+trip.Token, http.StatusSeeOther)
 }
 
-func (a *App) importBackup(w http.ResponseWriter, r *http.Request) {
-	language := r.PathValue("lang")
-	if !i18n.Supported(language) {
-		a.notFound(w, r)
-		return
-	}
-	file, _, err := r.FormFile("backup")
+// confirmImport keeps the file while the user reads the warning.
+func (a *App) confirmImport(w http.ResponseWriter, r *http.Request, content []byte, warning backup.Warning) {
+	token, err := a.pending.save(content)
 	if err != nil {
-		a.render(w, r, "home.html", pageData{Error: i18n.T(language, "error.invalid_backup")})
+		a.serverError(w, r, err)
 		return
 	}
-	defer file.Close()
-	content, err := io.ReadAll(io.LimitReader(file, 32<<20))
-	if err != nil {
-		a.render(w, r, "home.html", pageData{Error: i18n.T(language, "error.invalid_backup")})
-		return
-	}
-	data, err := backup.Read(content)
-	if err != nil {
-		a.render(w, r, "home.html", pageData{Error: i18n.T(language, "error.invalid_backup")})
-		return
-	}
-	trip, err := a.store.ImportBackup(data)
-	if err != nil {
-		a.render(w, r, "home.html", pageData{Error: translateError(r, err)})
-		return
-	}
-	http.Redirect(w, r, "/"+language+"/t/"+trip.Token, http.StatusSeeOther)
+	a.render(w, r, "import_warning.html", pageData{ImportWarning: &importWarningView{
+		Token:         token,
+		App:           warning.App,
+		Format:        warning.Format,
+		NewerFormat:   warning.NewerFormat,
+		CurrentApp:    a.build.Version,
+		CurrentFormat: backup.Format,
+	}})
 }
 
 func (a *App) updateTrip(w http.ResponseWriter, r *http.Request) {

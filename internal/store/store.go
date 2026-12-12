@@ -387,6 +387,10 @@ func (s *Store) initializeSchema() error {
 			created_at INTEGER NOT NULL,
 			FOREIGN KEY(trip_id) REFERENCES trips(id) ON DELETE RESTRICT
 		)`,
+		`CREATE TABLE IF NOT EXISTS app_meta (
+			key TEXT PRIMARY KEY,
+			value TEXT NOT NULL
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_families_trip ON families(trip_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_people_family ON people(family_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_events_trip ON events(trip_id)`,

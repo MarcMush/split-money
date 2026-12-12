@@ -1,0 +1,23 @@
+{{define "import_warning.html"}}
+{{template "layout" .}}
+{{end}}
+
+{{define "import_warning_content"}}
+<section class="card narrow">
+  <h1>{{t .Language "import.warning_title"}}</h1>
+  {{if .ImportWarning.NewerFormat}}
+  <p>{{t .Language "import.warning_format"}}</p>
+  {{else}}
+  <p>{{t .Language "import.warning_app"}}</p>
+  {{end}}
+  <p>{{t .Language "import.warning_file"}}: {{if .ImportWarning.App}}{{.ImportWarning.App}}, {{end}}{{t .Language "import.format"}} {{.ImportWarning.Format}}</p>
+  <p>{{t .Language "import.warning_this_app"}}: {{if .ImportWarning.CurrentApp}}{{.ImportWarning.CurrentApp}}, {{end}}{{t .Language "import.format"}} {{.ImportWarning.CurrentFormat}}</p>
+  <p>{{t .Language "import.warning_hint"}}</p>
+  <form method="post" action="/{{.Language}}/trips/import" class="form-grid">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="pending" value="{{.ImportWarning.Token}}">
+    <button type="submit" name="choice" value="continue">{{t .Language "import.continue"}}</button>
+    <button type="submit" name="choice" value="cancel" class="secondary">{{t .Language "import.cancel"}}</button>
+  </form>
+</section>
+{{end}}
