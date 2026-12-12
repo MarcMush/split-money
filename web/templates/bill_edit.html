@@ -76,4 +76,32 @@
   <button class="link danger" type="submit">{{t .Language "common.delete"}}</button>
 </form>
 {{end}}
+
+<section class="card">
+  <h2>{{t .Language "bills.split"}}</h2>
+  {{if .BillShares}}
+  <table>
+    <thead><tr><th>{{t .Language "bills.family"}}</th><th>{{t .Language "balance.person"}}</th><th>{{t .Language "participation.weight"}}</th><th>{{t .Language "bills.amount"}}</th></tr></thead>
+    <tbody>
+    {{range .BillShares}}
+      <tr>
+        <td>{{.FamilyName}}</td>
+        <td>{{.Person.Name}}</td>
+        <td>{{weight .WeightMicro}}</td>
+        <td>{{money $.Language $.Trip.Currency .Cents}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+    <tfoot>
+      <tr>
+        <th colspan="2">{{t .Language "bills.total"}}</th>
+        <td>{{weight .BillPartsMicro}}</td>
+        <td>{{money .Language .Trip.Currency .Bill.AmountCents}}</td>
+      </tr>
+    </tfoot>
+  </table>
+  {{else}}
+  <p>{{t .Language "bills.no_split"}}</p>
+  {{end}}
+</section>
 {{end}}

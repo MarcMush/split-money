@@ -106,6 +106,34 @@ func TestBillPageShowsAndEditsBill(t *testing.T) {
 	}
 }
 
+func TestBillPageShowsEachPersonsShare(t *testing.T) {
+	env := newHTTPEnv(t)
+	a := seedFixture(t, env.store, "A")
+
+	// Bob takes two parts for Alice's one, so 10.00 splits into 6.67 and 3.33.
+	if err := env.store.UpdatePerson(a.trip.ID, a.people[1].ID, a.people[1].Name, 2000000, "", ""); err != nil {
+		t.Fatalf("set weight: %v", err)
+	}
+	if err := env.store.SetFamilyEventAttendance(
+		a.trip.ID, a.family.ID, a.event.ID, 0, []int64{a.people[0].ID, a.people[1].ID},
+	); err != nil {
+		t.Fatalf("set attendance: %v", err)
+	}
+
+	status, page := env.get(t, a.path(fmt.Sprintf("/bills/%d", a.bill.ID)))
+	if status != http.StatusOK {
+		t.Fatalf("bill page status = %d", status)
+	}
+	for _, want := range []string{"Who pays this bill", "A Alice", "A Bob", "3.33", "6.67"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("bill page does not contain %q", want)
+		}
+	}
+	if strings.Contains(page, "No one is assigned to this bill") {
+		t.Fatal("bill page says that no one is assigned")
+	}
+}
+
 func TestBillPageIsASummaryForReadOnlyLink(t *testing.T) {
 	env := newHTTPEnv(t)
 	a := seedFixture(t, env.store, "A")
@@ -117,7 +145,7 @@ func TestBillPageIsASummaryForReadOnlyLink(t *testing.T) {
 	if strings.Contains(body, "/update") || strings.Contains(body, "/delete") {
 		t.Fatal("read-only bill page shows editing controls")
 	}
-	for _, want := range []string{"A bill", "10.00", "A Alice", "A dinner"} {
+	for _, want := range []string{"A bill", "10.00", "A Alice", "A dinner", "Who pays this bill"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("read-only bill page does not show %q", want)
 		}

@@ -65,6 +65,8 @@ type pageData struct {
 	Bill             store.Bill
 	CheckedEvents    map[int64]bool
 	BillEventNames   []string
+	BillShares       []billShareView
+	BillPartsMicro   int64
 	AuditRecords     []store.AuditRecord
 	Deleted          []store.DeletedEntity
 	Event            store.Event
@@ -140,6 +142,14 @@ type eventSummary struct {
 type eventBillView struct {
 	Bill        store.Bill
 	AmountCents int64
+}
+
+// billShareView is the part of a bill that one person pays.
+type billShareView struct {
+	Person      store.Person
+	FamilyName  string
+	WeightMicro int64
+	Cents       int64
 }
 
 // billInput holds the fields the add and edit bill forms share.
@@ -1772,6 +1782,16 @@ func (a *App) billEditPage(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
+	families, err := a.store.ListFamilies(trip.ID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	participations, err := a.store.ListParticipationsForEvents(trip.ID, billEvents)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
 	eventNames := make(map[int64]string, len(data.Events))
 	for _, event := range data.Events {
 		eventNames[event.ID] = event.Date + " - " + event.Name
@@ -1788,6 +1808,7 @@ func (a *App) billEditPage(w http.ResponseWriter, r *http.Request) {
 			data.BillEventNames = append(data.BillEventNames, name)
 		}
 	}
+	data.BillShares, data.BillPartsMicro = billShareViews(bill, data.People, families, participations)
 	a.render(w, r, "bill_edit.html", data)
 }
 
@@ -1961,6 +1982,76 @@ func (a *App) restoreEntity(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, localizedURL(r, "/t/"+trip.Token+"/recovery"), http.StatusSeeOther)
 }
 
+// billShareWeights adds a bill's participation weights to the person who pays
+// each part. A family that pays together counts as its default payer.
+func billShareWeights(participations []store.Participation, people []store.Person, familyByID map[int64]store.Family) map[int64]int64 {
+	shares := make(map[int64]int64)
+	for _, participation := range participations {
+		family, ok := familyByID[participation.FamilyID]
+		if !ok {
+			continue
+		}
+		if family.PaymentMode == "together" {
+			payerID := family.DefaultPayerID
+			if payerID == 0 {
+				for _, person := range people {
+					if person.FamilyID == family.ID {
+						payerID = person.ID
+						break
+					}
+				}
+			}
+			if payerID != 0 {
+				shares[payerID] += participation.WeightMicro
+			}
+			continue
+		}
+		if participation.PersonID != 0 {
+			shares[participation.PersonID] += participation.WeightMicro
+		}
+	}
+	return shares
+}
+
+// allocateBillShares splits a bill amount between people by their weights.
+func allocateBillShares(amountCents int64, weights map[int64]int64) []split.Allocation {
+	shares := make([]split.Share, 0, len(weights))
+	for personID, weight := range weights {
+		shares = append(shares, split.Share{ID: personID, Weight: weight})
+	}
+	return split.AllocateCents(amountCents, shares)
+}
+
+// billShareViews lists the people who pay parts of a bill, in the order of the
+// payer list, with the cents each one owes.
+func billShareViews(bill store.Bill, people []store.Person, families []store.Family, participations []store.Participation) ([]billShareView, int64) {
+	familyByID := make(map[int64]store.Family, len(families))
+	for _, family := range families {
+		familyByID[family.ID] = family
+	}
+	weights := billShareWeights(participations, people, familyByID)
+	centsByID := make(map[int64]int64, len(weights))
+	for _, allocation := range allocateBillShares(bill.AmountCents, weights) {
+		centsByID[allocation.ID] = allocation.Cents
+	}
+	views := make([]billShareView, 0, len(weights))
+	totalParts := int64(0)
+	for _, person := range people {
+		weight, ok := weights[person.ID]
+		if !ok || weight == 0 {
+			continue
+		}
+		views = append(views, billShareView{
+			Person:      person,
+			FamilyName:  familyByID[person.FamilyID].Name,
+			WeightMicro: weight,
+			Cents:       centsByID[person.ID],
+		})
+		totalParts += weight
+	}
+	return views, totalParts
+}
+
 func (a *App) calculateBalances(trip store.Trip) ([]balanceView, []settlementView, error) {
 	people, err := a.store.ListBillPayers(trip.ID)
 	if err != nil {
@@ -2004,34 +2095,7 @@ func (a *App) calculateBalances(trip store.Trip) ([]balanceView, []settlementVie
 		if err != nil {
 			return nil, nil, err
 		}
-		shares := make(map[int64]int64)
-		for _, participation := range participations {
-			family, ok := familyByID[participation.FamilyID]
-			if !ok {
-				continue
-			}
-			if family.PaymentMode == "together" {
-				payerID := family.DefaultPayerID
-				if payerID == 0 {
-					for _, person := range people {
-						if person.FamilyID == family.ID {
-							payerID = person.ID
-							break
-						}
-					}
-				}
-				if payerID != 0 {
-					shares[payerID] += participation.WeightMicro
-				}
-			} else if participation.PersonID != 0 {
-				shares[participation.PersonID] += participation.WeightMicro
-			}
-		}
-		weightShares := make([]split.Share, 0, len(shares))
-		for personID, weight := range shares {
-			weightShares = append(weightShares, split.Share{ID: personID, Weight: weight})
-		}
-		for _, allocation := range split.AllocateCents(bill.AmountCents, weightShares) {
+		for _, allocation := range allocateBillShares(bill.AmountCents, billShareWeights(participations, people, familyByID)) {
 			owed[allocation.ID] += allocation.Cents
 		}
 	}
