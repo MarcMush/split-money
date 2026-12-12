@@ -2,22 +2,22 @@
 # Boot script for a Compute Engine e2-micro VM.
 #
 # It installs Docker, writes the compose file and a Caddy reverse proxy, then
-# starts Split Money. It also installs a daily backup timer.
+# starts L'Ardoise. It also installs a daily backup timer.
 #
 # It runs on every boot, so it repairs the public URL when the ephemeral IP
 # changes. Pass settings as instance metadata; see deploy/gcp/README.md.
 #
 #   public-host   full hostname to serve (default: <ip with dashes>.<dns-suffix>)
 #   dns-suffix    sslip.io (default) or nip.io
-#   image         container image (default: ghcr.io/marcmush/split-money:edge)
+#   image         container image (default: ghcr.io/marcmush/ardoise:edge)
 #   backup-bucket Cloud Storage bucket for backups (default: local only)
 #   acme-email    contact address for Let's Encrypt (optional)
 set -euo pipefail
 
-exec > >(tee -a /var/log/split-money-setup.log) 2>&1
+exec > >(tee -a /var/log/ardoise-setup.log) 2>&1
 
-APP_DIR=/opt/split-money
-BACKUP_DIR=/var/backups/split-money
+APP_DIR=/opt/ardoise
+BACKUP_DIR=/var/backups/ardoise
 META=http://metadata.google.internal/computeMetadata/v1/instance
 
 meta() {
@@ -51,7 +51,7 @@ if [ -z "$PUBLIC_HOST" ]; then
 fi
 
 IMAGE=$(meta image)
-IMAGE=${IMAGE:-ghcr.io/marcmush/split-money:edge}
+IMAGE=${IMAGE:-ghcr.io/marcmush/ardoise:edge}
 BACKUP_BUCKET=$(meta backup-bucket)
 ACME_EMAIL=$(meta acme-email)
 
@@ -71,15 +71,15 @@ chmod 600 "$APP_DIR/.env"
 
 cat >"$APP_DIR/docker-compose.yaml" <<'EOF'
 services:
-  split-money:
+  ardoise:
     image: ${IMAGE}
     restart: unless-stopped
     environment:
-      DB_PATH: /app/data/split-money.db
+      DB_PATH: /app/data/ardoise.db
       PORT: "8080"
       PUBLIC_URL: ${PUBLIC_URL}
     volumes:
-      - split-money-data:/app/data
+      - ardoise-data:/app/data
     networks: [web]
     security_opt:
       - no-new-privileges:true
@@ -87,7 +87,7 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
-    depends_on: [split-money]
+    depends_on: [ardoise]
     ports:
       - "80:80"
       - "443:443"
@@ -103,8 +103,8 @@ networks:
   web:
 
 volumes:
-  split-money-data:
-    name: split-money-data
+  ardoise-data:
+    name: ardoise-data
   caddy-data:
     name: caddy-data
   caddy-config:
@@ -119,7 +119,7 @@ fi
 cat >>"$APP_DIR/Caddyfile" <<EOF
 $PUBLIC_HOST {
 	encode zstd gzip
-	reverse_proxy split-money:8080
+	reverse_proxy ardoise:8080
 }
 EOF
 
@@ -129,21 +129,21 @@ cat >"$APP_DIR/backup.sh" <<'EOF'
 # Daily backup: a tar.gz of the data volume, then an upload to Cloud Storage.
 set -euo pipefail
 
-cd /opt/split-money
+cd /opt/ardoise
 # shellcheck disable=SC1091
 . ./.env
 
-BACKUP_DIR=/var/backups/split-money
+BACKUP_DIR=/var/backups/ardoise
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
-FILE="split-money-$STAMP.tgz"
+FILE="ardoise-$STAMP.tgz"
 mkdir -p "$BACKUP_DIR"
 
-restart() { docker compose start split-money >/dev/null 2>&1 || true; }
+restart() { docker compose start ardoise >/dev/null 2>&1 || true; }
 trap restart EXIT
 
-docker compose stop split-money >/dev/null
+docker compose stop ardoise >/dev/null
 docker run --rm --network none \
-	-v split-money-data:/data:ro -v "$BACKUP_DIR":/backup \
+	-v ardoise-data:/data:ro -v "$BACKUP_DIR":/backup \
 	alpine:3.21 tar czf "/backup/$FILE" -C /data .
 restart
 trap - EXIT
@@ -151,7 +151,7 @@ trap - EXIT
 echo "backup: $BACKUP_DIR/$FILE ($(du -h "$BACKUP_DIR/$FILE" | cut -f1))"
 
 # Keep two weeks of copies on the VM.
-find "$BACKUP_DIR" -name 'split-money-*.tgz' -mtime +14 -delete
+find "$BACKUP_DIR" -name 'ardoise-*.tgz' -mtime +14 -delete
 
 if [ -z "${BACKUP_BUCKET:-}" ]; then
 	echo "backup: no bucket set, kept on the VM only"
@@ -172,18 +172,18 @@ echo "backup: uploaded gs://$BACKUP_BUCKET/$FILE"
 EOF
 chmod 700 "$APP_DIR/backup.sh"
 
-cat >/etc/systemd/system/split-money-backup.service <<'EOF'
+cat >/etc/systemd/system/ardoise-backup.service <<'EOF'
 [Unit]
-Description=Back up Split Money
+Description=Back up L'Ardoise
 
 [Service]
 Type=oneshot
-ExecStart=/opt/split-money/backup.sh
+ExecStart=/opt/ardoise/backup.sh
 EOF
 
-cat >/etc/systemd/system/split-money-backup.timer <<'EOF'
+cat >/etc/systemd/system/ardoise-backup.timer <<'EOF'
 [Unit]
-Description=Daily Split Money backup
+Description=Daily L'Ardoise backup
 
 [Timer]
 OnCalendar=*-*-* 03:30:00 UTC
@@ -195,7 +195,7 @@ WantedBy=timers.target
 EOF
 
 systemctl daemon-reload
-systemctl enable --now split-money-backup.timer
+systemctl enable --now ardoise-backup.timer
 
 log "Start the app"
 cd "$APP_DIR"

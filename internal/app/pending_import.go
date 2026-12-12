@@ -22,7 +22,7 @@ func (p *pendingImports) save(content []byte) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.dir == "" {
-		dir, err := os.MkdirTemp("", "split-money-import-")
+		dir, err := os.MkdirTemp("", "ardoise-import-")
 		if err != nil {
 			return "", err
 		}

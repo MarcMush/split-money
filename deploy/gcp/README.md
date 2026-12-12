@@ -1,6 +1,6 @@
-# Deploy Split Money on Google Cloud
+# Deploy L'Ardoise on Google Cloud
 
-This runs Split Money on the always-free `e2-micro` VM, with HTTPS and a daily
+This runs L'Ardoise on the always-free `e2-micro` VM, with HTTPS and a daily
 backup. The cost stays at $0 while you stay inside the free limits.
 
 ## What you get
@@ -30,17 +30,17 @@ metadata for settings, and it runs again on every boot.
 ## 2. Open the ports
 
 ```sh
-gcloud compute firewall-rules create split-money-web \
+gcloud compute firewall-rules create ardoise-web \
   --allow=tcp:80,tcp:443 \
-  --target-tags=split-money-web \
+  --target-tags=ardoise-web \
   --source-ranges=0.0.0.0/0 \
-  --description="Split Money web traffic"
+  --description="L'Ardoise web traffic"
 ```
 
 ## 3. Make a backup bucket (recommended)
 
 ```sh
-export BUCKET="$(gcloud config get-value project)-split-money-backups"
+export BUCKET="$(gcloud config get-value project)-ardoise-backups"
 
 gcloud storage buckets create "gs://$BUCKET" \
   --location=us-west1 \
@@ -58,14 +58,14 @@ stays inside the 5 GB free tier.
 Run this from the root of the repository:
 
 ```sh
-gcloud compute instances create split-money \
+gcloud compute instances create ardoise \
   --zone=us-west1-b \
   --machine-type=e2-micro \
   --image-family=debian-12 \
   --image-project=debian-cloud \
   --boot-disk-size=30GB \
   --boot-disk-type=pd-standard \
-  --tags=split-money-web \
+  --tags=ardoise-web \
   --scopes=storage-rw \
   --metadata=backup-bucket="$BUCKET" \
   --metadata-from-file=startup-script=deploy/gcp/startup.sh
@@ -79,12 +79,12 @@ Two settings matter for the free tier:
 
 The container image comes from GitHub. The package is public, so no login is
 needed. If a pull fails with `unauthorized`, check the package visibility at
-<https://github.com/MarcMush/split-money/pkgs/container/split-money>.
+<https://github.com/MarcMush/ardoise/pkgs/container/ardoise>.
 
 ## 5. Open the app
 
 ```sh
-gcloud compute instances describe split-money \
+gcloud compute instances describe ardoise \
   --zone=us-west1-b \
   --format='get(networkInterfaces[0].accessConfigs[0].natIP)'
 ```
@@ -104,18 +104,18 @@ error, wait and retry: `sslip.io` sometimes hits the Let's Encrypt rate limit.
 To switch to `nip.io`, which has a separate limit:
 
 ```sh
-gcloud compute instances add-metadata split-money --zone=us-west1-b \
+gcloud compute instances add-metadata ardoise --zone=us-west1-b \
   --metadata=dns-suffix=nip.io
-gcloud compute instances reset split-money --zone=us-west1-b
+gcloud compute instances reset ardoise --zone=us-west1-b
 ```
 
 With your own domain, point an `A` record at the VM and set `public-host`:
 
 ```sh
-gcloud compute instances add-metadata split-money --zone=us-west1-b \
-  --metadata=public-host=split.example.com \
+gcloud compute instances add-metadata ardoise --zone=us-west1-b \
+  --metadata=public-host=ardoise.example.com \
   --metadata=acme-email=you@example.com
-gcloud compute instances reset split-money --zone=us-west1-b
+gcloud compute instances reset ardoise --zone=us-west1-b
 ```
 
 ## 6. Set a budget alert
@@ -125,44 +125,44 @@ The trial cannot bill you. After you upgrade, a limit stops nothing by itself:
 ```sh
 gcloud billing budgets create \
   --billing-account=YOUR_BILLING_ACCOUNT_ID \
-  --display-name=split-money \
+  --display-name=ardoise \
   --budget-amount=1USD \
   --threshold-rule=percent=0.5 \
   --threshold-rule=percent=1.0
 ```
 
-## 7. Update Split Money
+## 7. Update L'Ardoise
 
 ```sh
-gcloud compute ssh split-money --zone=us-west1-b --command \
-  'cd /opt/split-money && sudo docker compose pull && sudo docker compose up -d'
+gcloud compute ssh ardoise --zone=us-west1-b --command \
+  'cd /opt/ardoise && sudo docker compose pull && sudo docker compose up -d'
 ```
 
 `edge` follows the `master` branch. `latest` is the newest release. To pin a
 release, set the metadata `image` to its version tag, for example
-`ghcr.io/marcmush/split-money:0.0.4`.
+`ghcr.io/marcmush/ardoise:0.0.4`.
 
 A stop and start of the VM can change the public address. Run this to repair
 the settings, or reset the VM, which does the same:
 
 ```sh
-gcloud compute instances reset split-money --zone=us-west1-b
+gcloud compute instances reset ardoise --zone=us-west1-b
 ```
 
 ## 8. Backups
 
-The timer `/etc/systemd/system/split-money-backup.timer` runs every day. The
+The timer `/etc/systemd/system/ardoise-backup.timer` runs every day. The
 script stops the app for a second, because SQLite writes to a log file in WAL
 mode, then copies the whole data directory.
 
 ```sh
 # The recent runs
-gcloud compute ssh split-money --zone=us-west1-b --command \
-  'systemctl list-timers split-money-backup.timer; sudo journalctl -u split-money-backup -n 20'
+gcloud compute ssh ardoise --zone=us-west1-b --command \
+  'systemctl list-timers ardoise-backup.timer; sudo journalctl -u ardoise-backup -n 20'
 
 # The copies on the VM
-gcloud compute ssh split-money --zone=us-west1-b --command \
-  'sudo ls -lh /var/backups/split-money'
+gcloud compute ssh ardoise --zone=us-west1-b --command \
+  'sudo ls -lh /var/backups/ardoise'
 
 # The copies in the bucket
 gcloud storage ls "gs://$BUCKET"
@@ -173,12 +173,12 @@ The app also has a CSV backup in its own interface, per trip.
 To restore a backup on the VM:
 
 ```sh
-sudo systemctl stop split-money-backup.timer   # optional, avoids a clash
-sudo docker compose -f /opt/split-money/docker-compose.yaml stop split-money
-sudo docker run --rm -v split-money-data:/data \
-  -v /var/backups/split-money:/backup alpine sh -c \
-  'rm -f /data/*-wal /data/*-shm && tar xzf /backup/split-money-STAMP.tgz -C /data'
-sudo docker compose -f /opt/split-money/docker-compose.yaml start split-money
+sudo systemctl stop ardoise-backup.timer   # optional, avoids a clash
+sudo docker compose -f /opt/ardoise/docker-compose.yaml stop ardoise
+sudo docker run --rm -v ardoise-data:/data \
+  -v /var/backups/ardoise:/backup alpine sh -c \
+  'rm -f /data/*-wal /data/*-shm && tar xzf /backup/ardoise-STAMP.tgz -C /data'
+sudo docker compose -f /opt/ardoise/docker-compose.yaml start ardoise
 ```
 
 ## 9. Costs and the trial
@@ -200,34 +200,34 @@ stay free, and you pay only for what goes above them.
 All settings are instance metadata. Change one, then reset the VM:
 
 ```sh
-gcloud compute instances add-metadata split-money --zone=us-west1-b \
+gcloud compute instances add-metadata ardoise --zone=us-west1-b \
   --metadata=backup-bucket=MY_BUCKET
 ```
 
 | Key | Meaning |
 | --- | --- |
-| `image` | Container image, default `ghcr.io/marcmush/split-money:edge` |
+| `image` | Container image, default `ghcr.io/marcmush/ardoise:edge` |
 | `public-host` | Full hostname to serve |
 | `dns-suffix` | `sslip.io` (default) or `nip.io` |
 | `backup-bucket` | Bucket for backups, default none |
 | `acme-email` | Contact address for Let's Encrypt |
 
-Boot logs: `sudo tail -f /var/log/split-money-setup.log`.
+Boot logs: `sudo tail -f /var/log/ardoise-setup.log`.
 
 ## Delete everything
 
 ```sh
-gcloud compute instances delete split-money --zone=us-west1-b
-gcloud compute firewall-rules delete split-money-web
+gcloud compute instances delete ardoise --zone=us-west1-b
+gcloud compute firewall-rules delete ardoise-web
 gcloud storage rm -r "gs://$BUCKET"
 ```
 
 ## How the pieces connect
 
 ```
-Internet -> Caddy (:80, :443) -> split-money (:8080, internal network only)
+Internet -> Caddy (:80, :443) -> ardoise (:8080, internal network only)
                                  |
-                                 +-> volume split-money-data -> /app/data/split-money.db
+                                 +-> volume ardoise-data -> /app/data/ardoise.db
 ```
 
 Caddy keeps certificates in the `caddy-data` volume, so a restart does not ask
