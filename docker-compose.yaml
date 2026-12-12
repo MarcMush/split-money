@@ -1,17 +1,17 @@
 services:
-  split-money:
-    image: ghcr.io/marcmush/split-money:latest
+  ardoise:
+    image: ghcr.io/marcmush/ardoise:latest
     restart: unless-stopped
     ports:
       - "28080:8080"
     # environment:
-    #   DB_PATH: /app/data/split-money.db
+    #   DB_PATH: /app/data/ardoise.db
     #   PORT: "8080"
-    #   PUBLIC_URL: https://split.example.com
+    #   PUBLIC_URL: https://ardoise.example.com
     #   UPDATE_CHECK: "off"
     volumes:
       - data:/app/data
 
 volumes:
   data:
-    name: split-money-data
+    name: ardoise-data

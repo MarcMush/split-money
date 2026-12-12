@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MarcMush/split-money/internal/backup"
-	"github.com/MarcMush/split-money/internal/store"
+	"github.com/MarcMush/ardoise/internal/backup"
+	"github.com/MarcMush/ardoise/internal/store"
 )
 
 func TestAuditCSVRoundTrip(t *testing.T) {

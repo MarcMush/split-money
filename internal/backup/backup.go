@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/MarcMush/split-money/internal/store"
+	"github.com/MarcMush/ardoise/internal/store"
 )
 
 // ErrInvalid marks an archive that cannot be restored.

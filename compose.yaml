@@ -1,5 +1,5 @@
 services:
-  split-money:
+  ardoise:
     build: .
     ports:
       - "28080:8080"

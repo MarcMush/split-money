@@ -4,14 +4,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Split Money{{if .Trip.Name}} - {{.Trip.Name}}{{end}}</title>
+  <title>L'Ardoise{{if .Trip.Name}} - {{.Trip.Name}}{{end}}</title>
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/app.js" defer></script>
 </head>
 <body>
   {{if .Trip.Token}}
   <header class="topbar">
-    <a class="brand" href="/{{.Language}}/t/{{.Trip.Token}}">Split Money</a>
+    <a class="brand" href="/{{.Language}}/t/{{.Trip.Token}}">L'Ardoise</a>
     <nav>
       <a href="/{{.Language}}/t/{{.Trip.Token}}">{{t .Language "ui.overview"}}</a>
       <a href="/{{.Language}}/t/{{.Trip.Token}}/families">{{t .Language "ui.families"}}</a>

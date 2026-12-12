@@ -1,12 +1,13 @@
 package app
 
 import (
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/MarcMush/split-money/internal/update"
+	"github.com/MarcMush/ardoise/internal/update"
 )
 
 const (
@@ -25,9 +26,9 @@ func TestAboutPage(t *testing.T) {
 	for _, want := range []string{
 		"edge",
 		commit,
-		"https://github.com/MarcMush/split-money",
-		"https://github.com/MarcMush/split-money/commit/" + commit,
-		"https://github.com/MarcMush/split-money/commits/master",
+		"https://github.com/MarcMush/ardoise",
+		"https://github.com/MarcMush/ardoise/commit/" + commit,
+		"https://github.com/MarcMush/ardoise/commits/master",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("about page does not contain %q", want)
@@ -38,7 +39,7 @@ func TestAboutPage(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("french about: status = %d", status)
 	}
-	if !strings.Contains(body, "À propos de Split Money") {
+	if !strings.Contains(html.UnescapeString(body), "À propos de L'Ardoise") {
 		t.Fatal("french about page is not translated")
 	}
 

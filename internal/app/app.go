@@ -16,12 +16,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/MarcMush/split-money/internal/backup"
-	"github.com/MarcMush/split-money/internal/i18n"
-	"github.com/MarcMush/split-money/internal/split"
-	"github.com/MarcMush/split-money/internal/store"
-	"github.com/MarcMush/split-money/internal/update"
-	"github.com/MarcMush/split-money/web"
+	"github.com/MarcMush/ardoise/internal/backup"
+	"github.com/MarcMush/ardoise/internal/i18n"
+	"github.com/MarcMush/ardoise/internal/split"
+	"github.com/MarcMush/ardoise/internal/store"
+	"github.com/MarcMush/ardoise/internal/update"
+	"github.com/MarcMush/ardoise/web"
 )
 
 // Build carries the version information stamped into the binary at build time.
@@ -31,7 +31,7 @@ type Build struct {
 }
 
 const (
-	sourceURL   = "https://github.com/MarcMush/split-money"
+	sourceURL   = "https://github.com/MarcMush/ardoise"
 	commitsURL  = sourceURL + "/commits/master"
 	releasesURL = sourceURL + "/releases/latest"
 )
@@ -341,10 +341,10 @@ func (a *App) middleware(next http.Handler) http.Handler {
 			i18n.SetCookie(w, language)
 		}
 
-		csrf, err := r.Cookie("splitmoney_csrf")
+		csrf, err := r.Cookie("ardoise_csrf")
 		if err != nil || csrf.Value == "" {
 			csrf = &http.Cookie{
-				Name:     "splitmoney_csrf",
+				Name:     "ardoise_csrf",
 				Value:    rand.Text(),
 				Path:     "/",
 				HttpOnly: true,
@@ -418,7 +418,7 @@ func localizedPath(path, language string) string {
 }
 
 func (a *App) csrfFor(r *http.Request) string {
-	cookie, err := r.Cookie("splitmoney_csrf")
+	cookie, err := r.Cookie("ardoise_csrf")
 	if err != nil {
 		return ""
 	}
@@ -607,11 +607,11 @@ func fileSlug(name string) string {
 }
 
 func backupFilename(name string) string {
-	return "split-money-" + fileSlug(name) + ".zip"
+	return "ardoise-" + fileSlug(name) + ".zip"
 }
 
 func auditFilename(name string) string {
-	return "split-money-" + fileSlug(name) + "-audit.csv"
+	return "ardoise-" + fileSlug(name) + "-audit.csv"
 }
 
 func (a *App) dashboard(w http.ResponseWriter, r *http.Request) {

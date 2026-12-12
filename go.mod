@@ -1,4 +1,4 @@
-module github.com/MarcMush/split-money
+module github.com/MarcMush/ardoise
 
 go 1.26.0
 

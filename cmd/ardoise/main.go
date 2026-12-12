@@ -12,9 +12,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/MarcMush/split-money/internal/app"
-	"github.com/MarcMush/split-money/internal/store"
-	"github.com/MarcMush/split-money/internal/update"
+	"github.com/MarcMush/ardoise/internal/app"
+	"github.com/MarcMush/ardoise/internal/store"
+	"github.com/MarcMush/ardoise/internal/update"
 )
 
 // version and commit are stamped into the binary at build time (see Dockerfile).
@@ -24,7 +24,7 @@ var (
 )
 
 func main() {
-	dbPath := env("DB_PATH", "data/split-money.db")
+	dbPath := env("DB_PATH", "data/ardoise.db")
 	address := ":" + env("PORT", "8080")
 
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
@@ -67,7 +67,7 @@ func main() {
 		}
 	}()
 
-	log.Printf("Split Money listening on %s", address)
+	log.Printf("L'Ardoise listening on %s", address)
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}

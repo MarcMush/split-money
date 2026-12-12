@@ -15,7 +15,7 @@ import (
 
 const (
 	// The GitHub repository the About page reports on.
-	repository = "MarcMush/split-money"
+	repository = "MarcMush/ardoise"
 	apiPath    = "/repos/" + repository
 	webURL     = "https://github.com/" + repository
 
@@ -206,7 +206,7 @@ func (c *Checker) get(ctx context.Context, path string, target any) error {
 		return err
 	}
 	request.Header.Set("Accept", "application/vnd.github+json")
-	request.Header.Set("User-Agent", "split-money/"+c.version)
+	request.Header.Set("User-Agent", "ardoise/"+c.version)
 
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
